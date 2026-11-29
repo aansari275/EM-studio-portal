@@ -105,7 +105,7 @@ export function ColourPanel({
         )}
         {mode.kind === 'pick' && (
           <div className="space-y-2 rounded-sm bg-neutral-50 px-3 py-2.5">
-            <p className="font-semibold text-neutral-800" role="status">Click on the grey card in the photo.</p>
+            <p className="font-semibold text-neutral-800" role="status">Click on the grey card in the photo. No card? Click on something white.</p>
             {mode.message && <p role="alert" className="font-semibold text-[#98671A]">{mode.message}</p>}
             <button type="button" className={LINK} onClick={() => setMode({ kind: 'idle' })}>Cancel</button>
           </div>
