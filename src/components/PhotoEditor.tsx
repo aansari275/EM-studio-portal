@@ -362,7 +362,7 @@ export default function PhotoEditor({
               onQuad={(quad) => set({ quad })} onCrop={(crop) => set({ crop })} marks={marks} onPick={onPick} />
           )}
 
-          <div className="flex shrink-0 flex-col border-t border-neutral-100 md:w-[300px] md:border-l md:border-t-0">
+          <div className="flex shrink-0 flex-col border-t border-neutral-100 md:w-[344px] md:border-l md:border-t-0">
             <div role="tablist" aria-label="Tools" className="flex overflow-x-auto border-b border-neutral-100">
               {tools.map((t) => (
                 <button key={t.id} type="button" role="tab" aria-selected={tool === t.id}
