@@ -109,7 +109,8 @@ export interface Patch {
 
 function median(values: number[]): number {
   if (!values.length) return 0;
-  const s = values.slice().sort((a, b) => a - b);
+  // a typed array sorts numerically and many times faster than a comparator sort
+  const s = Float64Array.from(values).sort();
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
@@ -287,10 +288,10 @@ function strided(px: Px, max: number): number[] {
  */
 export function gentleAuto(px: Px): AutoEstimate {
   const d = px.data;
-  const idx = strided(px, 250_000);
+  const idx = strided(px, 40_000); // plenty for medians and a 1% tail; more only freezes the page
   if (!idx.length) return { gains: [1, 1, 1], wb: [1, 1, 1], exposure: 1, method: 'average', note: 'Nothing to measure.' };
   const ys = idx.map((i) => lumLin(TO_LINEAR[d[i * 4]], TO_LINEAR[d[i * 4 + 1]], TO_LINEAR[d[i * 4 + 2]]));
-  const sortedY = ys.slice().sort((a, b) => a - b);
+  const sortedY = Float64Array.from(ys).sort();
   const yLo = sortedY[Math.floor(sortedY.length * 0.05)];
   const ratios: [number[], number[], number[]] = [[], [], []];
   idx.forEach((i, k) => {
@@ -316,8 +317,8 @@ export function gentleAuto(px: Px): AutoEstimate {
   const k = 1 / lumLin(wb[0], wb[1], wb[2]);
   wb = wb.map((v) => v * k) as Rgb;
   // exposure: the brightest 1% (strongest channel, after white balance) to AUTO_TOP
-  const tops = idx.map((i) => Math.max(TO_LINEAR[d[i * 4]] * wb[0], TO_LINEAR[d[i * 4 + 1]] * wb[1], TO_LINEAR[d[i * 4 + 2]] * wb[2]));
-  tops.sort((a, b) => a - b);
+  const tops = Float64Array.from(idx, (i) => Math.max(TO_LINEAR[d[i * 4]] * wb[0], TO_LINEAR[d[i * 4 + 1]] * wb[1], TO_LINEAR[d[i * 4 + 2]] * wb[2]));
+  tops.sort();
   const top = tops[Math.min(tops.length - 1, Math.floor(tops.length * 0.99))];
   const exposure = clamp(top > 0 ? TO_LINEAR[AUTO_TOP] / top : 1, AUTO_EXPOSURE[0], AUTO_EXPOSURE[1]);
   return {

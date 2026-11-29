@@ -185,15 +185,20 @@ export default function PhotoEditor({
 
   // The photo framed as the result will be (skew, straighten, size, crop), for
   // the Colour step: the grey card is sampled on it and the match measures it.
+  // Only worked out while it is needed (in the Colour step, or once a match is
+  // set): on the other steps it would be a second warp on every drag.
+  const [hasMatch, setHasMatch] = useState(false);
   const framed = useMemo(() => {
     if (!touched) return null;
     if (tool === 'tone' || tool === 'size' || tool === 'colour') return geometry;
+    if (!hasMatch) return null;
     try { return warp(touched, plan(touched.width, touched.height, view, PREVIEW_SIDE, 'all', frame)); }
     catch { return touched; }
     // only geometry matters here, not tone
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [touched, tool, geometry, view.quad, view.angle, view.crop, view.stretch, view.shape, frame]);
+  }, [touched, tool, geometry, hasMatch, view.quad, view.angle, view.crop, view.stretch, view.shape, frame]);
   const colour = useColour(framed);
+  if (hasMatch !== !!colour.state.match) setHasMatch(!!colour.state.match);
   const colourOps = useDeferredValue(colour.ops);
   const colourOn = colourActive(colour.state);
 
