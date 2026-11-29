@@ -374,9 +374,9 @@ export function rugStats(px: Px, gains: Rgb = [1, 1, 1]): LabStats {
 
 /** Caps that keep a match gentle, whatever the strength. */
 export const MATCH_MAX_SHIFT: Rgb = [20, 15, 15];
-export const MATCH_SPREAD: [number, number] = [0.7, 1.4];
+export const MATCH_SPREAD: [number, number] = [0.85, 1.15];
 /** The strength a match starts at, 0..1. */
-export const MATCH_START = 0.5;
+export const MATCH_START = 0.35;
 
 export interface MatchMap {
   /** Per Lab channel: out = x * k + c, before blending. */
