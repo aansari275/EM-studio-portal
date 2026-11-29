@@ -295,7 +295,7 @@ export function NewProduct({
           <div>
             <Label>Photos</Label>
             <div className="mt-2">
-              <PhotoPicker slots={slots} onChange={setSlots} disabled={!!busy} />
+              <PhotoPicker slots={slots} onChange={setSlots} disabled={!!busy} matchMain />
             </div>
           </div>
 

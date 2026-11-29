@@ -396,7 +396,7 @@ export function EntryDialog({
           <div>
             <Label required={!isSaved}>{isSaved ? 'Add photos' : 'Photos'}</Label>
             <div className="mt-2">
-              <PhotoPicker slots={slots} onChange={setSlots} disabled={!!busy} noMain showSync rotate />
+              <PhotoPicker slots={slots} onChange={setSlots} disabled={!!busy} noMain showSync rotate matchMain />
             </div>
           </div>
 

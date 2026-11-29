@@ -58,7 +58,7 @@ export function CutoutEdit({ cut }: { cut: CutoutApi }) {
   return (
     <Suspense fallback={null}>
       <PhotoEditor file={e.file} full={e.full} cameraFrame={e.cameraFrame} hasOriginal={e.hasOriginal}
-        onApply={cut.editDone} onClose={cut.closeEdit} />
+        loadMain={e.loadMain} onApply={cut.editDone} onClose={cut.closeEdit} />
     </Suspense>
   );
 }

@@ -16,6 +16,9 @@ import { EMPTY_SIZE, ratioText, estimateNote, type SizeFields } from '../lib/rug
 import { renderStrokes, touchSource, EMPTY_HISTORY, NOT_DIRECT, type Stroke } from '../lib/touchUp';
 import { bitmapOf, prepareTouch, renderTouchFull, useTouchState } from '../lib/touchUpGlue';
 import { TouchCanvas, TouchPanel } from './TouchUp';
+import { applyColour } from '../lib/colourFix';
+import { ColourPanel } from './PhotoEditorColour';
+import { colourActive, colourMarks, isPicking, pickAt, useColour } from '../lib/useColour';
 
 /**
  * The photo editor: touch up (cutouts only), fix skew, straighten, crop, size
@@ -27,7 +30,7 @@ import { TouchCanvas, TouchPanel } from './TouchUp';
  * so the tile's undo can restore it.
  */
 
-type Tool = 'touch' | 'skew' | 'straighten' | 'crop' | 'size' | 'tone';
+type Tool = 'touch' | 'skew' | 'straighten' | 'crop' | 'size' | 'colour' | 'tone';
 /** First for a cutout, so skew, crop and the rest apply on top of the touched up cutout. */
 const TOUCH_TOOL: { id: Tool; label: string } = { id: 'touch', label: 'Touch up' };
 const TOOLS: { id: Tool; label: string }[] = [
@@ -35,6 +38,7 @@ const TOOLS: { id: Tool; label: string }[] = [
   { id: 'straighten', label: 'Straighten' },
   { id: 'crop', label: 'Crop' },
   { id: 'size', label: 'Size' },
+  { id: 'colour', label: 'Colour' },
   { id: 'tone', label: 'Tone' },
 ];
 const CORNER_NAMES = ['Top left', 'Top right', 'Bottom right', 'Bottom left'];
@@ -52,7 +56,7 @@ const WORK_MAX = 6000;
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 export default function PhotoEditor({
-  file, full, cameraFrame = true, hasOriginal = false, initialTool, onApply, onClose,
+  file, full, cameraFrame = true, hasOriginal = false, initialTool, loadMain, onApply, onClose,
 }: {
   file: File;
   /**
@@ -66,6 +70,11 @@ export default function PhotoEditor({
   hasOriginal?: boolean;
   /** Open on this step (Check this opens on Touch up). */
   initialTool?: 'touch';
+  /**
+   * The main photo of this rug, when the photo being edited is not it: offers
+   * Match to main photo in the Colour step.
+   */
+  loadMain?: () => Promise<File>;
   /** `touchOnly`: only Touch up changed it, so it is still a direct cut of the original. */
   onApply: (edited: File, info: { touchOnly: boolean }) => void;
   onClose: () => void;
@@ -167,12 +176,26 @@ export default function PhotoEditor({
     if (!touched) return null;
     if (tool === 'skew' || tool === 'touch') return touched;
     try {
-      const upTo = tool === 'tone' || tool === 'size' ? 'all' : 'straighten';
+      const upTo = tool === 'tone' || tool === 'size' || tool === 'colour' ? 'all' : 'straighten';
       return warp(touched, plan(touched.width, touched.height, view, PREVIEW_SIDE, upTo, frame));
     } catch {
       return touched; // corners in a line: show the photo until they are moved apart
     }
   }, [touched, tool, view, frame]);
+
+  // The photo framed as the result will be (skew, straighten, size, crop), for
+  // the Colour step: the grey card is sampled on it and the match measures it.
+  const framed = useMemo(() => {
+    if (!touched) return null;
+    if (tool === 'tone' || tool === 'size' || tool === 'colour') return geometry;
+    try { return warp(touched, plan(touched.width, touched.height, view, PREVIEW_SIDE, 'all', frame)); }
+    catch { return touched; }
+    // only geometry matters here, not tone
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [touched, tool, geometry, view.quad, view.angle, view.crop, view.stretch, view.shape, frame]);
+  const colour = useColour(framed);
+  const colourOps = useDeferredValue(colour.ops);
+  const colourOn = colourActive(colour.state);
 
   // How the shape is being decided (the estimate, the stretch in use), for
   // the Fix skew and Size panels. Cheap: no pixels involved.
@@ -218,13 +241,13 @@ export default function PhotoEditor({
   }, [touched, geometry, full, fullBmp, autoBusy]);
 
   const shown = useMemo(
-    () => (comparing ? preview : geometry && applyTone(geometry, view.tone)),
-    [comparing, preview, geometry, view.tone]
+    () => (comparing ? preview : geometry && applyTone(applyColour(geometry, colourOps), view.tone)),
+    [comparing, preview, geometry, view.tone, colourOps]
   );
 
   const apply = useCallback(async () => {
     if (!bmp || busy) return;
-    const plain = isDefaultSettings(settings);
+    const plain = isDefaultSettings(settings) && !colourOn;
     if (plain && !done.length) { onClose(); return; }
     setBusy(true);
     setError('');
@@ -267,7 +290,9 @@ export default function PhotoEditor({
       }
       const pw = rescalePlan(p, natW, natH, work.width, work.height);
       const ss = Math.max(1, Math.min(3, Math.ceil(steps.max * (work.width / natW) - 0.25)));
-      const out = applyTone(warp(work, pw, ss), settings.tone);
+      // Colour first (gains in linear light, then the match), then Tone: the
+      // same order as the preview.
+      const out = applyTone(applyColour(warp(work, pw, ss), colour.ops), settings.tone);
       if (src !== cut && src !== fullBmp) src.close();
       const { blob, type, ext } = await encode(out);
       const base = file.name.replace(/\.[^.]+$/, '').replace(/-edit$/, '');
@@ -278,7 +303,7 @@ export default function PhotoEditor({
     } finally {
       touchedBmp?.close();
     }
-  }, [bmp, fullBmp, full, preview, busy, settings, frame, file.name, onApply, onClose, done, prepared]);
+  }, [bmp, fullBmp, full, preview, busy, settings, frame, file.name, onApply, onClose, done, prepared, colour.ops, colourOn]);
 
   // Escape and Enter belong to the editor while it is open, not to the form
   // under it, and only while its tab is the visible one.
@@ -300,7 +325,10 @@ export default function PhotoEditor({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [apply, busy, onClose, tabActive]);
 
-  const changed = !isDefaultSettings(settings) || done.length > 0;
+  const changed = !isDefaultSettings(settings) || done.length > 0 || colourOn;
+  const marks = tool === 'colour' && !comparing ? colourMarks(colour) : null;
+  const onPick = tool === 'colour' && isPicking(colour) && !busy && framed
+    ? (at: Pt) => pickAt(colour, framed, at) : undefined;
 
   return (
     <div className="fixed inset-0 z-[60] flex items-stretch justify-center bg-black/60 sm:items-center sm:p-6"
@@ -331,7 +359,7 @@ export default function PhotoEditor({
             )
           ) : (
             <Stage px={shown} tool={comparing ? null : tool} settings={settings} start={start}
-              onQuad={(quad) => set({ quad })} onCrop={(crop) => set({ crop })} />
+              onQuad={(quad) => set({ quad })} onCrop={(crop) => set({ crop })} marks={marks} onPick={onPick} />
           )}
 
           <div className="flex shrink-0 flex-col border-t border-neutral-100 md:w-[300px] md:border-l md:border-t-0">
@@ -403,15 +431,19 @@ export default function PhotoEditor({
                   outSize={outSize} fields={sizeFields} onFields={setSizeFields} onChange={(patch) => set(patch)} />
               )}
 
+              {tool === 'colour' && (
+                <ColourPanel c={colour} px={framed} loadMain={loadMain} disabled={busy} />
+              )}
+
               {tool === 'tone' && (
                 <div className="space-y-4">
                   <div className="flex items-center">
                     <span className="flex-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-neutral-400">Levels</span>
                     <button type="button" disabled={!geometry || autoBusy}
                       onClick={runAuto}
-                      title="Corrects exposure and colour cast from the white floor, keeping the rug's own darkness"
-                      className="rounded-sm border border-neutral-200 px-2.5 py-1 text-[12px] font-semibold hover:border-neutral-400">
-                      {autoBusy ? 'Auto…' : 'Auto'}
+                      title="Older auto: levels and colour cast from the white floor. For a gentler fix use the Colour step."
+                      className="rounded-sm px-1.5 py-1 text-[12px] text-neutral-500 underline underline-offset-2 hover:text-neutral-900">
+                      {autoBusy ? 'Auto levels…' : 'Auto levels'}
                     </button>
                   </div>
                   {autoNote && (
@@ -438,7 +470,7 @@ export default function PhotoEditor({
 
         <div className="flex flex-wrap items-center gap-3 border-t border-neutral-100 px-5 py-3.5">
           <button type="button" onClick={() => {
-            setSettings({ ...DEFAULT_SETTINGS, tone: NEUTRAL_TONE }); setAutoNote('');
+            setSettings({ ...DEFAULT_SETTINGS, tone: NEUTRAL_TONE }); setAutoNote(''); colour.reset();
             touch.setState((s) => ({ ...s, history: EMPTY_HISTORY }));
           }}
             disabled={!changed || busy} className="text-[13px] text-neutral-500 hover:text-neutral-900 disabled:opacity-40">
@@ -462,7 +494,7 @@ export default function PhotoEditor({
           </button>
           {busy && (
             <span role="status" className="text-[12px] text-neutral-500">
-              {slow ? 'Still working, large photo' : done.length && isDefaultSettings(settings) ? 'Applying touch up' : 'Applying at full size'}
+              {slow ? 'Still working, large photo' : done.length && isDefaultSettings(settings) && !colourOn ? 'Applying touch up' : 'Applying at full size'}
             </span>
           )}
           <button type="button" onClick={apply} disabled={!bmp || busy}
@@ -501,7 +533,7 @@ function Slider({
  * use drawn on top in fractions of the image (so it matches at any size).
  */
 function Stage({
-  px, tool, settings, start, onQuad, onCrop,
+  px, tool, settings, start, onQuad, onCrop, marks, onPick,
 }: {
   px: Px | null;
   tool: Tool | null;
@@ -509,6 +541,10 @@ function Stage({
   start: Quad | null;
   onQuad: (q: Quad) => void;
   onCrop: (r: Rect) => void;
+  /** Colour step: the grey card's box, or where she clicked. */
+  marks?: { quad: Quad | null; point: Pt | null } | null;
+  /** Colour step: a click on the photo samples the grey card there. */
+  onPick?: (at: Pt) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
@@ -544,9 +580,39 @@ function Stage({
           {tool === 'crop' && (
             <CropOverlay rect={settings.crop || { x: 0, y: 0, w: 1, h: 1 }} onChange={onCrop} />
           )}
+          {marks && <CardMarks quad={marks.quad} point={marks.point} />}
+          {onPick && (
+            <button type="button" aria-label="Click on the grey card in the photo"
+              className="absolute inset-0 cursor-crosshair touch-manipulation outline-none focus-visible:ring-2 focus-visible:ring-[#2F4C69]"
+              onClick={(e) => onPick(fracOf(e.currentTarget, e))} />
+          )}
         </div>
       </div>
     </div>
+  );
+}
+
+/** The found grey card's box (dashed) and the spot sampled (a ring). */
+function CardMarks({ quad, point }: { quad: Quad | null; point: Pt | null }) {
+  return (
+    <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
+      {quad && (
+        <>
+          <polygon points={quad.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#000" strokeOpacity="0.55"
+            strokeWidth="4" vectorEffect="non-scaling-stroke" />
+          <polygon points={quad.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#FFD60A"
+            strokeWidth="2.5" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+        </>
+      )}
+      {point && !quad && (
+        <>
+          <line x1={point.x} y1={point.y} x2={point.x} y2={point.y} stroke="#000" strokeWidth="20" strokeLinecap="round"
+            strokeOpacity="0.5" vectorEffect="non-scaling-stroke" />
+          <line x1={point.x} y1={point.y} x2={point.x} y2={point.y} stroke="#FFD60A" strokeWidth="14" strokeLinecap="round"
+            vectorEffect="non-scaling-stroke" />
+        </>
+      )}
+    </svg>
   );
 }
 

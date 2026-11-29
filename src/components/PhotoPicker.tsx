@@ -12,6 +12,8 @@ export type { Slot };
 
 // The editor and its pixel maths load only when a tile is first clicked.
 const PhotoEditor = lazy(() => import('./PhotoEditor'));
+/** The main tile's photo as it is now (with any cutout or edit), for Match to main photo. */
+const mainTile = (f: File) => () => Promise.resolve(f);
 
 /**
  * A grid of photo thumbnails with a + tile on the end.
@@ -46,6 +48,7 @@ export function PhotoPicker({
   showSync,
   select,
   rotate,
+  matchMain,
 }: {
   slots: Slot[];
   /** A state setter: updates arrive while conversions and cutouts finish. */
@@ -67,6 +70,11 @@ export function PhotoPicker({
    * edit of the tile (new file, first original kept, Undo puts it back).
    */
   rotate?: boolean;
+  /**
+   * The first tile is this rug's main photo (entries, New design): editing any
+   * other tile offers Match to main photo in the Colour step.
+   */
+  matchMain?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [urls, setUrls] = useState<string[]>([]);
@@ -400,6 +408,7 @@ export function PhotoPicker({
             cameraFrame={!slots[editing].original || !!slots[editing].cutOfOriginal}
             hasOriginal={!!slots[editing].original}
             initialTool={touchFirst ? 'touch' : undefined}
+            loadMain={matchMain && editing > 0 && slots[0] && isReadySlot(slots[0]) ? mainTile(slots[0].file) : undefined}
             onApply={(f, info) => edited(slots[editing].id, f, info)} onClose={() => setEditing(null)} />
         </Suspense>
       )}

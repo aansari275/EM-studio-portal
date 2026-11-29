@@ -43,7 +43,11 @@ type Result = {
   edited?: boolean;
 };
 /** What the photo editor opens on. `full` only when the photo is a direct cutout of it. */
-export type EditJob = { url: string; file: File; full?: File; cameraFrame: boolean; hasOriginal: boolean; source: File | null };
+export type EditJob = {
+  url: string; file: File; full?: File; cameraFrame: boolean; hasOriginal: boolean; source: File | null;
+  /** The record's main photo, when the photo edited is not it (Colour step: Match to main photo). */
+  loadMain?: () => Promise<File>;
+};
 /** What Touch up opens on: the cutout and the photo it was cut from. */
 export type TouchJob = { cut: File; original: File | null; direct: boolean };
 
@@ -201,11 +205,24 @@ export function useCutout(
    * Keep saves it in place with the photo it replaced on record, so Restore
    * original undoes it.
    */
+  /** A loader for the record's main photo (as stored), unless `at` is the main photo. */
+  const mainFor = (at: string): (() => Promise<File>) | undefined => {
+    const main = orderedImages(product)[0];
+    if (!main || main === at) return undefined;
+    return async () => {
+      const { normaliseImage } = await import('./imageIntake');
+      return normaliseImage(await get(main));
+    };
+  };
+
   async function edit(target?: string) {
     if (busy) return;
     const r = resultRef.current;
     if (r && !target) {
-      setEditing({ url, file: r.file, full: r.direct && r.source ? r.source : undefined, cameraFrame: r.direct, hasOriginal: !!r.source, source: r.source });
+      setEditing({
+        url, file: r.file, full: r.direct && r.source ? r.source : undefined, cameraFrame: r.direct, hasOriginal: !!r.source,
+        source: r.source, loadMain: mainFor(url),
+      });
       return;
     }
     const at = target || url;
@@ -228,7 +245,7 @@ export function useCutout(
       }
       if (mine !== editGen.current || !mounted.current) return;
       setJob(null);
-      setEditing({ url: at, file, full, cameraFrame: !origUrl || !!full, hasOriginal: !!source, source });
+      setEditing({ url: at, file, full, cameraFrame: !origUrl || !!full, hasOriginal: !!source, source, loadMain: mainFor(at) });
     } catch (e) {
       if (mine !== editGen.current || !mounted.current) return;
       setJob(null);
