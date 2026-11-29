@@ -520,7 +520,7 @@ export function findGreyCard(px: Px): CardFind | null {
   for (let t = 0; t < w * h; t++) {
     const mx = Math.max(R[t], G[t], B[t]), mn = Math.min(R[t], G[t], B[t]);
     if (A[t] < 250 || mx >= 245 || lum[t] < 40 || lum[t] > 215) continue;
-    if (mx - mn > 0.32 * mx) continue;
+    if (mx - mn > 0.5 * mx) continue; // loose: a grey card under a strong cast; chroma is judged per region below
     if (localSd[t] > 3.2) continue;
     cand[t] = 1;
   }
