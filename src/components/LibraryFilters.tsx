@@ -1,8 +1,8 @@
 import { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
-import { SlidersHorizontal, X } from 'lucide-react';
+import { ArrowUpDown, SlidersHorizontal, X } from 'lucide-react';
 import {
-  FILTER_KEYS, FILTER_LABELS, activeCount, emptyFilters, facetCounts, passes, valuesOf,
-  type Entry, type FilterKey, type Filters,
+  FILTER_KEYS, FILTER_LABELS, SORTS, activeCount, emptyFilters, facetCounts, passes, valuesOf,
+  type Entry, type FilterKey, type Filters, type SortKey,
 } from '../lib/libraryFacets';
 import { useTabActive } from '../lib/tabContext';
 
@@ -41,6 +41,34 @@ function coverage(entries: Entry[]): Record<FilterKey, number> {
   return out;
 }
 
+/**
+ * The sort control: a native, labelled select, so keyboard, screen readers and
+ * the phone's own picker all work. Changing it takes the grid back to page 1.
+ */
+export function SortSelect({ id, value, onChange, className = '', large = false }: {
+  id: string; value: SortKey; onChange: (s: SortKey) => void; className?: string; large?: boolean;
+}) {
+  return (
+    <span className={'items-center gap-2 ' + (className || 'flex')}>
+      <label htmlFor={id} className={large
+        ? 'text-[11px] font-semibold uppercase tracking-[0.12em] text-neutral-500'
+        : 'flex items-center gap-1 text-[12.5px] text-neutral-500'}>
+        {!large && <ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />}
+        Sort
+      </label>
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value as SortKey)}
+        className={(large ? 'min-h-11 flex-1 px-3 text-[14px] ' : 'min-h-8 px-2 text-[12.5px] ') +
+          'rounded-sm border border-neutral-200 bg-white font-semibold text-neutral-800 hover:border-neutral-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#2F4C69]'}
+      >
+        {SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+      </select>
+    </span>
+  );
+}
+
 const ORDER: FilterKey[] = ['con', 'mat', 'col', 'yr', 'src', 'tag'];
 
 /**
@@ -49,8 +77,11 @@ const ORDER: FilterKey[] = ['con', 'mat', 'col', 'yr', 'src', 'tag'];
  * draft would show. Esc and a click outside close it without applying. Focus
  * stays inside while it is open and goes back to the button after.
  */
-export function FilterPanel({ id, entries, applied, onApply, onClose, returnFocus }: {
+export function FilterPanel({ id, entries, applied, onApply, sort, onSort, onClose, returnFocus }: {
   id: string;
+  /** The sort in force; on phones the panel offers it too (the bar above the grid hides it there). */
+  sort: SortKey;
+  onSort: (s: SortKey) => void;
   /** Records matching the search, before any filter. */
   entries: Entry[];
   applied: Filters;
@@ -59,6 +90,7 @@ export function FilterPanel({ id, entries, applied, onApply, onClose, returnFocu
   returnFocus: React.RefObject<HTMLButtonElement | null>;
 }) {
   const [draft, setDraft] = useState<Filters>(applied);
+  const [draftSort, setDraftSort] = useState<SortKey>(sort);
   const panel = useRef<HTMLDivElement>(null);
   const active = useTabActive();
   const counts = useMemo(() => facetCounts(entries, draft), [entries, draft]);
@@ -122,6 +154,8 @@ export function FilterPanel({ id, entries, applied, onApply, onClose, returnFocu
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-2">
+          <SortSelect id={`${id}-sort`} value={draftSort} onChange={setDraftSort} large
+            className="flex border-b border-neutral-100 py-3 sm:hidden" />
           <label className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-neutral-100 py-2 text-[14px]">
             <input type="checkbox" checked={draft.photos} onChange={() => setDraft((d) => ({ ...d, photos: !d.photos }))}
               className="h-5 w-5 accent-[#2F4C69]" />
@@ -159,7 +193,7 @@ export function FilterPanel({ id, entries, applied, onApply, onClose, returnFocu
             Clear all
           </button>
           <div className="flex-1" />
-          <button type="button" onClick={() => { onApply(draft); onClose(); }}
+          <button type="button" onClick={() => { onApply(draft); if (draftSort !== sort) onSort(draftSort); onClose(); }}
             className="min-h-11 rounded-sm px-5 text-[13.5px] font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
             style={{ background: NAVY, outlineColor: NAVY }}>
             Show {total.toLocaleString()} {total === 1 ? 'design' : 'designs'}

@@ -14,7 +14,7 @@ import {
 import { loadLibraryIndex, fetchRecords, liveTagMembers, withLiveTags, type LibraryIndex } from '../lib/libraryIndex';
 import {
   PAGE_SIZE, activeCount, canonicalTag, filtersFromParams, paramsFor, passes, searchMatcher, tagsMatching,
-  type Filters, type IndexRow,
+  sortEntries, sortFromParams, type Filters, type IndexRow, type SortKey,
 } from '../lib/libraryFacets';
 import { addTagToMany } from '../lib/tags';
 import { useSelection } from '../lib/selection';
@@ -38,7 +38,7 @@ import { useDeliveries, type Delivery, type LibraryDelivery } from '../lib/sendT
 import type { Slot } from '../lib/photoSlots';
 import { TrainingButton } from '../components/TrainingButton';
 import { TearsheetButton } from '../components/TearsheetButton';
-import { FilterButton, FilterPanel, ActiveFilters } from '../components/LibraryFilters';
+import { FilterButton, FilterPanel, ActiveFilters, SortSelect } from '../components/LibraryFilters';
 import { TagChips, TagEditor, TagInput } from '../components/TagEditor';
 
 /**
@@ -61,6 +61,7 @@ export function Library() {
   const [term, setTerm] = useState(() => initial.get('q') || '');
   const [debounced, setDebounced] = useState(() => (initial.get('q') || '').trim());
   const [filters, setFilters] = useState<Filters>(() => filtersFromParams(initial));
+  const [sort, setSort] = useState<SortKey>(() => sortFromParams(initial));
   const [open, setOpen] = useState<ShowroomProduct | null>(null);
   /** Opened from a card's Edit photo: the preview opens straight into the photo editor. */
   const [editOnOpen, setEditOnOpen] = useState(false);
@@ -201,7 +202,9 @@ export function Library() {
     const tagged = found.filter((e) => e.tags.some((t) => hit.has(t)));
     return tagged.length ? [...tagged, ...found.filter((e) => !e.tags.some((t) => hit.has(t)))] : found;
   }, [entries, debounced, tagHits]);
-  const results = useMemo(() => matched.filter((e) => passes(e, filters)), [matched, filters]);
+  // An explicit sort orders the whole result set, live tag hits included (all
+  // in memory, never partial); the default keeps tagged rugs first for a tag search.
+  const results = useMemo(() => sortEntries(matched.filter((e) => passes(e, filters)), sort), [matched, filters, sort]);
   const totalPages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
   const tagsLoading = liveQs.some((q) => q.isLoading);
 
@@ -209,7 +212,7 @@ export function Library() {
   const [start, setStart] = useState(() => Math.max(1, Number(initial.get('page')) || 1));
   const [loaded, setLoaded] = useState(1);
   const [visible, setVisible] = useState(start);
-  const queryKey = `${debounced}\u0000${JSON.stringify(filters)}`;
+  const queryKey = `${debounced}\u0000${JSON.stringify(filters)}\u0000${sort}`;
   const firstKey = useRef(queryKey);
   useEffect(() => {
     if (firstKey.current === queryKey) return;
@@ -249,6 +252,16 @@ export function Library() {
     if (el && pageNums.includes(n)) { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); setVisible(n); return; }
     setStart(n); setLoaded(1); setVisible(n);
     requestAnimationFrame(() => resultsTop.current?.scrollIntoView({ block: 'start' }));
+  }
+
+  /** A new order starts at page 1, so take the grid back to its top if she had scrolled down. */
+  function changeSort(next: SortKey) {
+    if (next === sort) return;
+    setSort(next);
+    requestAnimationFrame(() => {
+      const el = resultsTop.current;
+      if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' });
+    });
   }
 
   // Which page is in view: the last loaded page whose top has passed a line
@@ -291,11 +304,11 @@ export function Library() {
   const written = useRef<string>(location.pathname === '/' ? location.search.replace(/^\?/, '') : '');
   useEffect(() => {
     if (!tabActive || location.pathname !== '/') return;
-    const qs = paramsFor(filters, debounced, index ? visible : 1).toString();
+    const qs = paramsFor(filters, debounced, index ? visible : 1, sort).toString();
     if (qs === written.current) return;
     written.current = qs;
     navigate({ pathname: '/', search: qs ? `?${qs}` : '' }, { replace: true });
-  }, [filters, debounced, visible, index, tabActive, location.pathname, navigate]);
+  }, [filters, debounced, sort, visible, index, tabActive, location.pathname, navigate]);
   // Back / forward to another filtered view.
   useEffect(() => {
     if (!tabActive || location.pathname !== '/') return;
@@ -305,8 +318,9 @@ export function Library() {
     const p = new URLSearchParams(qs);
     setTerm(p.get('q') || ''); setDebounced((p.get('q') || '').trim());
     setFilters(filtersFromParams(p));
+    setSort(sortFromParams(p));
     const pg = Math.max(1, Number(p.get('page')) || 1);
-    firstKey.current = `${(p.get('q') || '').trim()}\u0000${JSON.stringify(filtersFromParams(p))}`;
+    firstKey.current = `${(p.get('q') || '').trim()}\u0000${JSON.stringify(filtersFromParams(p))}\u0000${sortFromParams(p)}`;
     setStart(pg); setLoaded(1); setVisible(pg);
   }, [location.search, location.pathname, tabActive]);
 
@@ -421,7 +435,8 @@ export function Library() {
             </div>
           )}
 
-          <span className="ml-auto flex items-center gap-4 text-[12.5px] text-neutral-500">
+          <span className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2 text-[12.5px] text-neutral-500">
+            {index && <SortSelect id="library-sort" value={sort} onChange={changeSort} className="hidden sm:flex" />}
             <span aria-live="polite">
               {index
                 ? results.length
@@ -441,7 +456,7 @@ export function Library() {
         </div>
         {index && <ActiveFilters filters={filters} onChange={setFilters} />}
         {legacy && (
-          <p className="pt-3 text-[12.5px] text-[#98671A]">Filters and page numbers are not available right now. Search still works.</p>
+          <p className="pt-3 text-[12.5px] text-[#98671A]">Filters, sorting and page numbers are not available right now. Search still works.</p>
         )}
       </div>
 
@@ -529,6 +544,7 @@ export function Library() {
       </div>
       {filtersOpen && index && (
         <FilterPanel id="library-filters" entries={matched} applied={filters} onApply={setFilters}
+          sort={sort} onSort={changeSort}
           onClose={() => setFiltersOpen(false)} returnFocus={filterButton} />
       )}
       {open && (

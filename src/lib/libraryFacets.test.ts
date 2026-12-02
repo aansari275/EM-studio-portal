@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   archiveRow, showroomRow, toEntry, dedupeRows, compareEntries, searchMatcher, tagsMatching, canonicalTag,
   passes, facetCounts, emptyFilters, filtersFromParams, paramsFor, fibresOf, colourFamilies, canonicalConstruction,
+  sortEntries, sortFromParams, SORTS, DEFAULT_SORT,
 } from './libraryFacets';
 
 const sr = (id: string, d: Record<string, unknown>) => toEntry(showroomRow(id, d)!);
@@ -76,5 +77,40 @@ describe('library facets', () => {
     const p = paramsFor(f, 'grey', 3);
     expect(p.get('page')).toBe('3');
     expect(filtersFromParams(new URLSearchParams(p.toString()))).toEqual(f);
+  });
+  it('keeps updatedAt on a row only when it is later than the added date', () => {
+    expect(showroomRow('s', { styleNumber: 'EM-1', createdAt: 1000, updatedAt: 5000 })!.u).toBe(5000);
+    expect(showroomRow('s', { styleNumber: 'EM-1', createdAt: 5000, updatedAt: 5000 })!.u).toBeUndefined();
+    expect(archiveRow('a', { styleDisplay: 'EM-1', updatedAt: '2026-09-24T16:14:13.144Z' })!.u).toBe(Date.parse('2026-09-24T16:14:13.144Z'));
+    expect(sr('s', { styleNumber: 'EM-1', createdAt: 1000 }).updated).toBe(1000);
+  });
+
+  it('sorts every way the bar offers, ties falling back to newest season', () => {
+    const a = sr('a', { styleNumber: 'EM-25-MA-9', createdAt: 3000, updatedAt: 3500, firebaseUrl: 'u' });
+    const b = sr('b', { styleNumber: 'EM-25-MA-10', createdAt: 2000, updatedAt: 9000, tags: ['Punja'] });
+    const c = em('c', { styleDisplay: 'EM-19-MA-5', photos: [{ url: 'u' }], updatedAt: 4000 });
+    const d = sr('d', { styleNumber: 'OLD-STYLE', createdAt: 1000 });
+    const order = (k: Parameters<typeof sortEntries>[1]) => sortEntries([a, b, c, d], k).map((e) => e.row.i);
+    expect(order('old')).toEqual(['em:c', 'b', 'a', 'd']);
+    expect(order('added')).toEqual(['a', 'b', 'd', 'em:c']);
+    expect(order('updated')).toEqual(['b', 'em:c', 'a', 'd']);
+    expect(order('az')).toEqual(['em:c', 'a', 'b', 'd']);
+    expect(order('za')).toEqual(['d', 'b', 'a', 'em:c']);
+    expect(order('photo')).toEqual(['a', 'em:c', 'b', 'd']);
+    expect(order('nophoto')).toEqual(['b', 'd', 'a', 'em:c']);
+    expect(order('tagged')).toEqual(['b', 'a', 'em:c', 'd']);
+    const typo = em('t', { styleDisplay: 'EM-2 0-CO-457' });
+    expect(sortEntries([typo, c], 'az').map((e) => e.row.i)).toEqual(['em:c', 'em:t']);
+    const input = [a, b];
+    expect(sortEntries(input, 'new')).toBe(input);
+  });
+
+  it('keeps the sort in the URL, default left out, junk ignored', () => {
+    expect(SORTS.map((s) => s.label).join(' ')).not.toMatch(/[-\u2013\u2014]/);
+    expect(paramsFor(emptyFilters(), '', 1).has('sort')).toBe(false);
+    const p = paramsFor(emptyFilters(), 'grey', 2, 'za');
+    expect(p.get('sort')).toBe('za');
+    expect(sortFromParams(new URLSearchParams(p.toString()))).toBe('za');
+    expect(sortFromParams(new URLSearchParams('sort=nonsense'))).toBe(DEFAULT_SORT);
   });
 });

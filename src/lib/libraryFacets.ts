@@ -146,11 +146,12 @@ export const SOURCES = ['Showroom', 'Heimtextil 2026', 'Archive'] as const;
  * i id ("em:" prefix for the archive, like the library), s style, n display
  * name when it says more than the style, b design (base style), c colour,
  * m materials, t construction text, z size, g gsm, tg tags, a added (ms, 0 for
- * the archive), o source, p has a photo (1/0).
+ * the archive), u last updated (ms, only when later than a; rows built before
+ * 2 Dec 2026 have none), o source, p has a photo (1/0).
  */
 export interface IndexRow {
   i: string; s: string; n?: string; b?: string; c?: string; m?: string; t?: string;
-  z?: string; g?: string; tg?: string[]; a?: number; o: string; p: 0 | 1;
+  z?: string; g?: string; tg?: string[]; a?: number; u?: number; o: string; p: 0 | 1;
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -164,6 +165,11 @@ const ms = (v: unknown): number => {
   if (typeof (v as any).seconds === 'number') return (v as any).seconds * 1000;
   return 0;
 };
+/** Last updated, kept only when it says more than the added date (keeps the index small). */
+const updated = (d: any, added: number) => {
+  const u = ms(d.updatedAt);
+  return u > added ? { u } : {};
+};
 const tagList = (v: unknown): string[] | undefined => {
   const t = Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()) : [];
   return t.length ? t : undefined;
@@ -174,6 +180,7 @@ export function showroomRow(id: string, d: any): IndexRow | null {
   if (d.deletedAt) return null;
   const s = str(d.styleNumber) || str(d.displayName);
   const n = str(d.displayName);
+  const a = ms(d.createdAt);
   return {
     i: id, s,
     ...(n && n !== s ? { n } : {}),
@@ -187,7 +194,8 @@ export function showroomRow(id: string, d: any): IndexRow | null {
     ...(str(d.size) ? { z: str(d.size) } : {}),
     ...(str(d.gsm) ? { g: str(d.gsm) } : {}),
     ...(tagList(d.tags) ? { tg: tagList(d.tags) } : {}),
-    a: ms(d.createdAt),
+    a,
+    ...updated(d, a),
     o: str(d.source) === 'Heimtextil 2026' ? 'Heimtextil 2026' : 'Showroom',
     p: str(d.firebaseUrl) || str(d.imageUrl) || (Array.isArray(d.additionalImages) && d.additionalImages.length) ? 1 : 0,
   };
@@ -209,6 +217,7 @@ export function archiveRow(id: string, d: any): IndexRow | null {
     ...(tidy(d.gsm) ? { g: tidy(d.gsm) } : {}),
     ...(tagList(d.tags) ? { tg: tagList(d.tags) } : {}),
     a: 0,
+    ...updated(d, 0),
     o: 'Archive',
     p: photos.length ? 1 : 0,
   };
@@ -225,6 +234,10 @@ export interface Entry {
   fibres: string[];
   colours: string[];
   tags: string[];
+  /** Last change: updated if the row has it, else added (0 when neither is known). */
+  updated: number;
+  /** Style number for A to Z: normalised, and a typed gap inside a number closed ("EM-1 8-BD" is 18-BD). */
+  styleSort: string;
 }
 
 export function toEntry(r: IndexRow): Entry {
@@ -242,6 +255,8 @@ export function toEntry(r: IndexRow): Entry {
     fibres: fibresOf(r.m || ''),
     colours: colourFamilies(`${r.c || ''} ${suffix}`),
     tags: r.tg || [],
+    updated: Math.max(r.u || 0, r.a || 0),
+    styleSort: normStyle((r.s || '').replace(/(\d)\s+(?=\d)/g, '$1')),
   };
 }
 
@@ -270,6 +285,73 @@ export function compareEntries(a: Entry, b: Entry): number {
   const sa = Number(a.serial) || 0, sb = Number(b.serial) || 0;
   if (sa !== sb) return sb - sa;
   return a.row.s < b.row.s ? -1 : a.row.s > b.row.s ? 1 : 0;
+}
+
+// ---------------------------------------------------------------- sort
+
+/**
+ * Orders the library can be shown in. Every one runs on the index row, in
+ * memory, so it combines with search, filters, tags and pages. Ties fall back
+ * to the default order, so a sort never shuffles equal records between pages.
+ */
+export const SORTS = [
+  { id: 'new', label: 'Newest season' },
+  { id: 'old', label: 'Oldest season' },
+  { id: 'added', label: 'Recently added' },
+  { id: 'updated', label: 'Recently updated' },
+  { id: 'az', label: 'Style number A to Z' },
+  { id: 'za', label: 'Style number Z to A' },
+  { id: 'photo', label: 'Photo ready first' },
+  { id: 'nophoto', label: 'Needs photo first' },
+  { id: 'tagged', label: 'Tagged first' },
+] as const;
+export type SortKey = (typeof SORTS)[number]['id'];
+export const DEFAULT_SORT: SortKey = 'new';
+
+export function sortFromParams(p: URLSearchParams): SortKey {
+  const v = p.get('sort');
+  return SORTS.some((s) => s.id === v) ? (v as SortKey) : DEFAULT_SORT;
+}
+
+const styleCollator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+
+/** Oldest season first (no season last), then the earliest added, then the lower serial. */
+function compareOldest(a: Entry, b: Entry): number {
+  if (a.year !== b.year) {
+    if (!a.year) return 1;
+    if (!b.year) return -1;
+    return a.year < b.year ? -1 : 1;
+  }
+  const aa = a.row.a || 0, ba = b.row.a || 0;
+  if (aa !== ba) return aa - ba;
+  const sa = Number(a.serial) || 0, sb = Number(b.serial) || 0;
+  if (sa !== sb) return sa - sb;
+  return a.row.s < b.row.s ? -1 : a.row.s > b.row.s ? 1 : 0;
+}
+
+/** Style numbers in reading order, numbers as numbers (EM-9 before EM-17); blank last either way. */
+function compareStyle(a: Entry, b: Entry, dir: 1 | -1): number {
+  if (!a.styleSort !== !b.styleSort) return a.styleSort ? -1 : 1;
+  return dir * styleCollator.compare(a.styleSort, b.styleSort) || compareEntries(a, b);
+}
+
+export function comparatorFor(sort: SortKey): (a: Entry, b: Entry) => number {
+  switch (sort) {
+    case 'old': return compareOldest;
+    case 'added': return (a, b) => (b.row.a || 0) - (a.row.a || 0) || compareEntries(a, b);
+    case 'updated': return (a, b) => b.updated - a.updated || compareEntries(a, b);
+    case 'az': return (a, b) => compareStyle(a, b, 1);
+    case 'za': return (a, b) => compareStyle(a, b, -1);
+    case 'photo': return (a, b) => b.row.p - a.row.p || compareEntries(a, b);
+    case 'nophoto': return (a, b) => a.row.p - b.row.p || compareEntries(a, b);
+    case 'tagged': return (a, b) => Number(b.tags.length > 0) - Number(a.tags.length > 0) || compareEntries(a, b);
+    default: return compareEntries;
+  }
+}
+
+/** A sorted copy; the default order is returned as given (the index and search already keep it). */
+export function sortEntries(entries: Entry[], sort: SortKey): Entry[] {
+  return sort === DEFAULT_SORT ? entries : [...entries].sort(comparatorFor(sort));
 }
 
 // ---------------------------------------------------------------- filters
@@ -330,12 +412,13 @@ export function filtersFromParams(p: URLSearchParams): Filters {
   return f;
 }
 
-/** Filters, search and page as a query string, so a filtered view can be shared. */
-export function paramsFor(f: Filters, q: string, page: number): URLSearchParams {
+/** Filters, search, sort and page as a query string, so a filtered view can be shared. */
+export function paramsFor(f: Filters, q: string, page: number, sort: SortKey = DEFAULT_SORT): URLSearchParams {
   const p = new URLSearchParams();
   if (q) p.set('q', q);
   for (const k of FILTER_KEYS) for (const v of f[k]) p.append(k, v);
   if (f.photos) p.set('photos', 'needs');
+  if (sort !== DEFAULT_SORT) p.set('sort', sort);
   if (page > 1) p.set('page', String(page));
   return p;
 }

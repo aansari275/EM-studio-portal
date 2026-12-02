@@ -53,9 +53,9 @@ export async function buildLibraryIndex(log: (m: string) => void = () => {}) {
   const builtAt = new Date().toISOString();
   const [showroom, archive] = await Promise.all([
     scan('showroom_products', ['styleNumber', 'displayName', 'baseStyleNumber', 'color', 'materials', 'construction',
-      'category', 'size', 'gsm', 'tags', 'createdAt', 'source', 'firebaseUrl', 'imageUrl', 'deletedAt']),
+      'category', 'size', 'gsm', 'tags', 'createdAt', 'updatedAt', 'source', 'firebaseUrl', 'imageUrl', 'deletedAt']),
     scan('em_products', ['styleDisplay', 'styleKey', 'style', 'color', 'material', 'category', 'size', 'gsm',
-      'tags', 'deletedAt', 'photos']),
+      'tags', 'updatedAt', 'deletedAt', 'photos']),
   ]);
   log(`scanned ${showroom.length} showroom + ${archive.length} archive in ${Date.now() - t0} ms`);
   const rows: IndexRow[] = [
