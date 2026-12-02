@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useQuery, useInfiniteQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { Search, Check, X, Plus, Copy, Pencil, Trash2, RotateCw, SlidersHorizontal } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useQuery, useQueries, useInfiniteQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { Search, Check, X, Plus, Copy, Pencil, Trash2, RotateCw, SlidersHorizontal, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Tag } from 'lucide-react';
 import { type ShowroomProduct } from '../lib/firebase';
 import {
   getLibraryProducts,
@@ -11,12 +11,17 @@ import {
   getLibraryVariants,
   type LibraryPage,
 } from '../lib/library';
+import { loadLibraryIndex, fetchRecords, liveTagMembers, withLiveTags, type LibraryIndex } from '../lib/libraryIndex';
+import {
+  PAGE_SIZE, activeCount, canonicalTag, filtersFromParams, paramsFor, passes, searchMatcher, tagsMatching,
+  type Filters, type IndexRow,
+} from '../lib/libraryFacets';
+import { addTagToMany } from '../lib/tags';
 import { useSelection } from '../lib/selection';
 const PptDialog = lazy(() => import('../components/PptDialog'));
 import { createCatalog, catalogUrl, EXPIRY_CHOICES } from '../lib/catalogs';
 import { currentUserEmail } from '../lib/auth';
 import { thumb, heroImage, orderedImages } from '../lib/img';
-import { canonicalConstruction } from '../lib/library';
 import { NewProduct, type NewProductInitial } from '../components/NewProduct';
 import { PhotoDrop } from '../components/PhotoDrop';
 import { PhotoOrder } from '../components/PhotoOrder';
@@ -33,31 +38,29 @@ import { useDeliveries, type Delivery, type LibraryDelivery } from '../lib/sendT
 import type { Slot } from '../lib/photoSlots';
 import { TrainingButton } from '../components/TrainingButton';
 import { TearsheetButton } from '../components/TearsheetButton';
+import { FilterButton, FilterPanel, ActiveFilters } from '../components/LibraryFilters';
+import { TagChips, TagEditor, TagInput } from '../components/TagEditor';
 
 /**
- * Filters are derived from the style number, because that is the only field the
- * data actually carries. `construction`, `materials` and `color` are empty on
- * essentially every product, and `category` reads "Area Rug" on all of them, so
- * filtering on those matched nothing. A style number looks like EM-23-MA-6255,
- * sometimes with spaces instead of dashes.
+ * The library grid.
+ *
+ * Normally everything runs on the library index (lib/libraryIndex.ts): search,
+ * filters, counts and numbered pages over both collections, with only the 60
+ * records of each page on screen read in full. Pages load one after another
+ * as she scrolls (infinite scroll), a sticky bar says which page is in view
+ * and jumps to any page. Search, filters and page live in the URL (only while
+ * the Library tab is in front), so a filtered view can be shared.
+ *
+ * If the index cannot be read, the older path takes over: server search on
+ * showroom_products plus the archive prefix query, browse = newest 200.
  */
-function styleYear(styleNumber: string): string {
-  // Separators are inconsistent in the data: EM-21-CO-2227, EM 21 CO 2227 and
-  // EM.21.CO.2227 all occur. Normalise them all to dashes before matching.
-  const m = (styleNumber || '').toUpperCase().replace(/[\s._/]+/g, '-').match(/^EM-?(\d{2})-/);
-  if (!m) return '';
-  const y = Number(m[1]);
-  // Two typos survived into the archive as year 35 and 28. Anything beyond next
-  // year is a mistype, not a real season, so it is not offered as a filter.
-  return y > 26 ? '' : `20${m[1]}`;
-}
-
 export function Library() {
-  const [term, setTerm] = useState('');
-  const [debounced, setDebounced] = useState('');
-  const [year, setYear] = useState('');
-  const [build, setBuild] = useState('');
-  const [needsPhotos, setNeedsPhotos] = useState(false);
+  const location = useLocation();
+  // The URL this page opened with, when it opened on the Library tab itself.
+  const [initial] = useState(() => new URLSearchParams(location.pathname === '/' ? location.search : ''));
+  const [term, setTerm] = useState(() => initial.get('q') || '');
+  const [debounced, setDebounced] = useState(() => (initial.get('q') || '').trim());
+  const [filters, setFilters] = useState<Filters>(() => filtersFromParams(initial));
   const [open, setOpen] = useState<ShowroomProduct | null>(null);
   /** Opened from a card's Edit photo: the preview opens straight into the photo editor. */
   const [editOnOpen, setEditOnOpen] = useState(false);
@@ -72,9 +75,24 @@ export function Library() {
   const waiting = useRef<Extract<LibraryDelivery, { action: 'new' }>[]>([]);
   // The last design deleted, offered back for a few seconds.
   const [undo, setUndo] = useState<ShowroomProduct | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterButton = useRef<HTMLButtonElement>(null);
   const tray = useSelection();
   const navigate = useNavigate();
+  const tabActive = useTabActive();
   const qc = useQueryClient();
+
+  // ------------------------------------------------------------- the index
+  const indexQ = useQuery({
+    queryKey: ['library-index'],
+    queryFn: loadLibraryIndex,
+    staleTime: Infinity,
+    retry: 1,
+  });
+  const index = indexQ.data;
+  const legacy = indexQ.isError;
+  /** Records were added, deleted or renamed: re-read the index (6 reads plus what changed since the build). */
+  const refreshIndex = useCallback(() => { qc.invalidateQueries({ queryKey: ['library-index'] }); }, [qc]);
 
   function afterRotate(p: ShowroomProduct) {
     if (tray.has(p.id)) tray.replace(p);
@@ -100,7 +118,25 @@ export function Library() {
     setUndo(p);
     qc.invalidateQueries({ queryKey: ['library'] });
     qc.invalidateQueries({ queryKey: ['variants'] });
+    refreshIndex();
   }
+
+  /** Tags changed on these records: lay them over the index at once, no re-read needed. */
+  const afterTags = useCallback((changed: ShowroomProduct[], tag: string) => {
+    const byId = new Map(changed.map((p) => [p.id, p.tags || []]));
+    qc.setQueryData<LibraryIndex>(['library-index'], (old) => old && {
+      ...old,
+      tags: old.tags.includes(tag) || !changed.some((p) => p.tags?.includes(tag)) ? old.tags : [...old.tags, tag].sort((a, b) => a.localeCompare(b)),
+      entries: old.entries.map((e) => {
+        const t = byId.get(e.row.i);
+        return t ? { ...e, tags: t, row: { ...e.row, tg: t } } : e;
+      }),
+    });
+    qc.invalidateQueries({ queryKey: ['tag-live', tag] });
+    qc.invalidateQueries({ queryKey: ['library'] });
+    changed.forEach((p) => { if (tray.has(p.id)) tray.replace(p); });
+    setOpen((cur) => (cur && byId.has(cur.id) ? { ...cur, tags: byId.get(cur.id) } : cur));
+  }, [qc, tray]);
 
   const onDelivery = useCallback((d: Delivery) => {
     if (d.to !== 'library') return;
@@ -127,91 +163,209 @@ export function Library() {
     return () => clearTimeout(t);
   }, [term]);
 
-  // Wake the search function while the grid loads, so the first letter typed
-  // does not wait on a cold start.
-  useEffect(() => { fetch('/api/search?warm=1').catch(() => {}); }, []);
+  // ------------------------------------------------------------- search, tags, filters
+  const tagHits = useMemo(() => (index ? tagsMatching(debounced, index.tags) : []), [index, debounced]);
+  // Tags in a filter or matched by the search are read live, so a tag added a
+  // minute ago (by anyone) already counts, whatever the index says.
+  const liveTags = useMemo(() => [...new Set([...filters.tag, ...tagHits])].sort(), [filters.tag, tagHits]);
+  const liveQs = useQueries({
+    queries: liveTags.map((t) => ({
+      queryKey: ['tag-live', t],
+      queryFn: () => liveTagMembers(t),
+      staleTime: 30_000,
+      enabled: !!index,
+    })),
+  });
+  const liveKey = liveQs.map((q, i) => `${liveTags[i]}@${q.dataUpdatedAt}`).join('|');
+  const entries = useMemo(() => {
+    if (!index) return [];
+    const live = new Map<string, { ids: string[]; rows: IndexRow[] }>();
+    liveQs.forEach((q, i) => { if (q.data) live.set(liveTags[i], q.data); });
+    return withLiveTags(index.entries, live);
+    // liveKey stands for liveQs, whose array identity changes every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, liveKey]);
+  // Chips show tags some rug carries now; the autocomplete keeps every tag ever used.
+  const tagsInUse = useMemo(() => {
+    const seen = new Set<string>();
+    for (const e of entries) e.tags.forEach((t) => seen.add(t));
+    return [...seen].sort((a, b) => a.localeCompare(b));
+  }, [entries]);
+  const matched = useMemo(() => {
+    if (!debounced) return entries;
+    const found = entries.filter(searchMatcher(debounced, tagHits));
+    if (!tagHits.length) return found;
+    // A term that names a tag: the rugs carrying it come first, then rugs
+    // that only mention the word somewhere in their text.
+    const hit = new Set(tagHits);
+    const tagged = found.filter((e) => e.tags.some((t) => hit.has(t)));
+    return tagged.length ? [...tagged, ...found.filter((e) => !e.tags.some((t) => hit.has(t)))] : found;
+  }, [entries, debounced, tagHits]);
+  const results = useMemo(() => matched.filter((e) => passes(e, filters)), [matched, filters]);
+  const totalPages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
+  const tagsLoading = liveQs.some((q) => q.isLoading);
 
-  const { data: total } = useQuery({ queryKey: ['library-count'], queryFn: getLibraryCount });
+  // ------------------------------------------------------------- pages
+  const [start, setStart] = useState(() => Math.max(1, Number(initial.get('page')) || 1));
+  const [loaded, setLoaded] = useState(1);
+  const [visible, setVisible] = useState(start);
+  const queryKey = `${debounced}\u0000${JSON.stringify(filters)}`;
+  const firstKey = useRef(queryKey);
+  useEffect(() => {
+    if (firstKey.current === queryKey) return;
+    firstKey.current = '';
+    setStart(1); setLoaded(1); setVisible(1);
+  }, [queryKey]);
+  // A shared link can point past the end once records are gone.
+  useEffect(() => {
+    if (index && start > totalPages) { setStart(totalPages); setLoaded(1); setVisible(totalPages); }
+  }, [index, start, totalPages]);
 
-  // Searches come 60 at a time and the next page loads as she nears the
-  // bottom. A broad term like "80" matches thousands; waiting for 300 full
-  // records before showing any was the lag. Browsing with nothing typed stays
-  // a single page of the newest designs.
-  const {
-    data, isLoading, isFetching, isPlaceholderData,
-    hasNextPage, isFetchingNextPage, fetchNextPage,
-  } = useInfiniteQuery({
-    queryKey: ['library', debounced],
+  const pageNums = useMemo(() => {
+    const last = Math.min(start + loaded - 1, totalPages);
+    return Array.from({ length: Math.max(0, last - start + 1) }, (_, i) => start + i);
+  }, [start, loaded, totalPages]);
+  const idsOf = useCallback((p: number) => results.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE).map((e) => e.row.i), [results]);
+  const pageQs = useQueries({
+    queries: pageNums.map((p) => {
+      const ids = idsOf(p);
+      return {
+        queryKey: ['library', 'page', ids],
+        queryFn: () => fetchRecords(ids),
+        enabled: !!index && ids.length > 0,
+        staleTime: 60_000,
+        placeholderData: p === start ? keepPreviousData : undefined,
+      };
+    }),
+  });
+  const pages = pageNums.map((p, i) => ({ n: p, items: pageQs[i]?.data || [], loading: !pageQs[i]?.data, placeholder: !!pageQs[i]?.isPlaceholderData }));
+  const lastPage = pageNums[pageNums.length - 1] || start;
+
+  const pageEls = useRef(new Map<number, HTMLElement>());
+  const resultsTop = useRef<HTMLDivElement>(null);
+  function goTo(p: number) {
+    const n = Math.min(Math.max(1, Math.round(p) || 1), totalPages);
+    const el = pageEls.current.get(n);
+    if (el && pageNums.includes(n)) { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); setVisible(n); return; }
+    setStart(n); setLoaded(1); setVisible(n);
+    requestAnimationFrame(() => resultsTop.current?.scrollIntoView({ block: 'start' }));
+  }
+
+  // Which page is in view: the last loaded page whose top has passed a line
+  // 40% down the window (the first loaded page while above it). Worked out on
+  // scroll, in any scroll container (the shell scrolls each tab panel itself).
+  useEffect(() => {
+    if (!index || !tabActive) return;
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      const line = window.innerHeight * 0.4;
+      let cur = pageNums[0];
+      for (const n of pageNums) {
+        const el = pageEls.current.get(n);
+        if (el && el.getBoundingClientRect().top <= line) cur = n;
+      }
+      if (cur) setVisible(cur);
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => { document.removeEventListener('scroll', onScroll, { capture: true }); if (raf) cancelAnimationFrame(raf); };
+  }, [index, tabActive, pageNums]);
+
+  // Infinite scroll: the next page loads when the end comes within a screen.
+  const sentinel = useRef<HTMLDivElement>(null);
+  const lastReady = !!pageQs[pageQs.length - 1]?.data;
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !index || !lastReady || lastPage >= totalPages) return;
+    const io = new IntersectionObserver(
+      (list) => { if (list.some((e) => e.isIntersecting)) setLoaded((c) => c + 1); },
+      { root: scrollParent(el), rootMargin: '0px 0px 1200px 0px' }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [index, lastReady, lastPage, totalPages]);
+
+  // ------------------------------------------------------------- URL
+  // Only while Library is the tab in front: it stays mounted behind others.
+  const written = useRef<string>(location.pathname === '/' ? location.search.replace(/^\?/, '') : '');
+  useEffect(() => {
+    if (!tabActive || location.pathname !== '/') return;
+    const qs = paramsFor(filters, debounced, index ? visible : 1).toString();
+    if (qs === written.current) return;
+    written.current = qs;
+    navigate({ pathname: '/', search: qs ? `?${qs}` : '' }, { replace: true });
+  }, [filters, debounced, visible, index, tabActive, location.pathname, navigate]);
+  // Back / forward to another filtered view.
+  useEffect(() => {
+    if (!tabActive || location.pathname !== '/') return;
+    const qs = location.search.replace(/^\?/, '');
+    if (qs === written.current) return;
+    written.current = qs;
+    const p = new URLSearchParams(qs);
+    setTerm(p.get('q') || ''); setDebounced((p.get('q') || '').trim());
+    setFilters(filtersFromParams(p));
+    const pg = Math.max(1, Number(p.get('page')) || 1);
+    firstKey.current = `${(p.get('q') || '').trim()}\u0000${JSON.stringify(filtersFromParams(p))}`;
+    setStart(pg); setLoaded(1); setVisible(pg);
+  }, [location.search, location.pathname, tabActive]);
+
+  // ------------------------------------------------------------- the older path
+  useEffect(() => { if (legacy) fetch('/api/search?warm=1').catch(() => {}); }, [legacy]);
+  const { data: statsTotal } = useQuery({ queryKey: ['library-count'], queryFn: getLibraryCount, enabled: legacy });
+  const old = useInfiniteQuery({
+    queryKey: ['library', 'legacy', debounced],
     queryFn: ({ pageParam }): Promise<LibraryPage> =>
       debounced
         ? searchLibraryPage(debounced, pageParam)
         : getLibraryProducts(200).then((items) => ({ items, nextOffset: null })),
     initialPageParam: 0,
     getNextPageParam: (last) => last.nextOffset ?? undefined,
-    // Keep the last results on screen while the next letter is looked up, so
-    // the grid narrows as she types instead of blinking to "Loading".
     placeholderData: keepPreviousData,
+    enabled: legacy,
   });
-  const products = useMemo(() => (data ? joinPages(data.pages) : []), [data]);
-  // A new term is being looked up while the old results are still showing.
-  const refreshing = isFetching && !isFetchingNextPage;
-
-  // Chips are built from what actually loaded, never hardcoded. The first
-  // version listed Hand Knotted / Silk / Wool from the TypeScript interface and
-  // matched nothing, because showroom_products has those fields empty. The
-  // em_products archive does carry them, so they are real again — but only the
-  // values genuinely present are offered.
-  const years = useMemo(() => {
-    const seen = new Set<string>();
-    products.forEach((p) => { const y = styleYear(p.styleNumber); if (y) seen.add(y); });
-    return [...seen].sort().reverse();
-  }, [products]);
-
-  const builds = useMemo(() => {
-    const c = new Map<string, number>();
-    products.forEach((p) => {
-      // Only recognised constructions become chips. The field also carries
-      // materials, GSM numbers and variant codes, which are not filters.
-      const v = canonicalConstruction(p.construction);
-      if (v) c.set(v, (c.get(v) || 0) + 1);
-    });
-    return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([v]) => v);
-  }, [products]);
-
-  const shown = useMemo(
-    () =>
-      products.filter(
-        (p) =>
-          (!year || styleYear(p.styleNumber) === year) &&
-          (!build || canonicalConstruction(p.construction) === build) &&
-          (!needsPhotos || !heroImage(p))
-      ),
-    [products, year, build, needsPhotos]
-  );
-
-  const allShownSelected = shown.length > 0 && shown.every((p) => tray.has(p.id));
-
-  // Fetch the next page when the end of the grid comes within a screen of
-  // view. The observer is rebuilt after every page, because a page that fits
-  // without scrolling leaves the sentinel visible and no new intersection
-  // would ever fire.
-  const sentinel = useRef<HTMLDivElement>(null);
-  const pageCount = data?.pages.length ?? 0;
+  const oldProducts = useMemo(() => (old.data ? joinPages(old.data.pages) : []), [old.data]);
+  const oldSentinel = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !hasNextPage || isFetchingNextPage || isPlaceholderData) return;
-    const io = new IntersectionObserver(
-      (entries) => { if (entries.some((e) => e.isIntersecting)) fetchNextPage(); },
-      { rootMargin: '0px 0px 800px 0px' }
-    );
+    const el = oldSentinel.current;
+    if (!legacy || !el || !old.hasNextPage || old.isFetchingNextPage) return;
+    const io = new IntersectionObserver((list) => { if (list.some((e) => e.isIntersecting)) old.fetchNextPage(); },
+      { root: scrollParent(el), rootMargin: '0px 0px 1200px 0px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, isPlaceholderData, fetchNextPage, pageCount, shown.length]);
+  }, [legacy, old, oldProducts.length]);
+
+  // ------------------------------------------------------------- what is on screen
+  const shown = useMemo(
+    () => (legacy ? oldProducts.filter((p) => !filters.photos || !heroImage(p)) : pages.flatMap((p) => p.items)),
+    [legacy, oldProducts, filters.photos, pages]
+  );
+  const allShownSelected = shown.length > 0 && shown.every((p) => tray.has(p.id));
+  const total = index ? index.entries.length : statsTotal;
+  const firstShown = (start - 1) * PAGE_SIZE + 1;
+  const lastShown = Math.min(lastPage * PAGE_SIZE, results.length);
+  const refreshing = index ? pageQs.some((q) => q.isFetching && q.isPlaceholderData) || tagsLoading : old.isFetching && !old.isFetchingNextPage;
+  const loadingFirst = index ? pages.length > 0 && pages[0].loading && !pages[0].placeholder && results.length > 0 : old.isLoading || indexQ.isLoading;
+
+  const card = (p: ShowroomProduct) => (
+    <Card
+      key={p.id}
+      product={p}
+      selected={tray.has(p.id)}
+      onToggle={() => tray.toggle(p)}
+      onOpen={() => { setEditOnOpen(false); setOpen(p); }}
+      onEditPhoto={() => { setEditOnOpen(true); setOpen(p); }}
+      onEdit={() => setEditing(p)}
+      onRotated={afterRotate}
+      onDelete={async () => { await deleteProduct(p); afterDelete(p); }}
+    />
+  );
+  const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-[26px] sm:grid-cols-[repeat(auto-fill,minmax(178px,1fr))] sm:gap-x-[22px] sm:gap-y-[30px]';
 
   return (
     <div className="flex min-h-full flex-col bg-white text-neutral-900">
 
-      <div className="mx-auto w-full max-w-[1400px] px-7">
+      <div className="mx-auto w-full max-w-[1400px] px-4 sm:px-7">
         <div className="flex justify-end">
           <TrainingButton videoId="library" className="-mb-4 mt-5" />
         </div>
@@ -228,7 +382,8 @@ export function Library() {
             autoFocus
             value={term}
             onChange={(e) => setTerm(e.target.value)}
-            placeholder={`Search ${total ? total.toLocaleString() : ''} designs by name or number`}
+            aria-label="Search designs by name, number, colour, material or tag"
+            placeholder={`Search ${total ? `${total.toLocaleString()} ` : ''}designs by name, number or tag`}
             className="w-full border-0 bg-transparent py-[18px] text-[19px] outline-none placeholder:text-neutral-400"
           />
           {term && (
@@ -242,36 +397,38 @@ export function Library() {
           )}
         </label>
 
-        <div className="flex flex-wrap items-center gap-5 pt-5">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-5">
           <button
             onClick={() => setCreating({})}
             className="flex items-center gap-1.5 rounded-sm bg-[#2F4C69] px-3 py-1.5 text-[12.5px] font-semibold text-white"
           >
             <Plus className="h-3.5 w-3.5" strokeWidth={3} /> New design
           </button>
-          <Chip on={!year && !build && !needsPhotos}
-            onClick={() => { setYear(''); setBuild(''); setNeedsPhotos(false); }}>
-            All
-          </Chip>
-          {builds.map((b) => (
-            <Chip key={b} on={build === b}
-              onClick={() => { setBuild(build === b ? '' : b); setNeedsPhotos(false); }}>
-              {b}
-            </Chip>
-          ))}
-          {years.map((y) => (
-            <Chip key={y} on={year === y}
-              onClick={() => { setYear(year === y ? '' : y); setNeedsPhotos(false); }}>
-              {y}
-            </Chip>
-          ))}
-          <Chip on={needsPhotos}
-            onClick={() => { setNeedsPhotos(!needsPhotos); setYear(''); setBuild(''); }}>
+          <Chip on={filters.photos} onClick={() => setFilters({ ...filters, photos: !filters.photos })}>
             Needs photos
           </Chip>
+          {!!tagsInUse.length && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2" role="group" aria-label="Filter by tag">
+              <span className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-neutral-400">
+                <Tag className="h-3 w-3" aria-hidden="true" /> Tags
+              </span>
+              {tagsInUse.map((t) => (
+                <Chip key={t} on={filters.tag.includes(t)}
+                  onClick={() => setFilters({ ...filters, tag: filters.tag.includes(t) ? filters.tag.filter((x) => x !== t) : [...filters.tag, t] })}>
+                  {t}
+                </Chip>
+              ))}
+            </div>
+          )}
 
-          <span className="ml-auto flex items-center gap-4 text-[12.5px] text-neutral-400">
-            <span>{shown.length} shown</span>
+          <span className="ml-auto flex items-center gap-4 text-[12.5px] text-neutral-500">
+            <span aria-live="polite">
+              {index
+                ? results.length
+                  ? `Showing ${firstShown === 1 ? '' : `${firstShown.toLocaleString()} to `}${lastShown.toLocaleString()} of ${results.length.toLocaleString()}`
+                  : ''
+                : legacy ? `${shown.length} shown` : 'Loading the library…'}
+            </span>
             {shown.length > 0 && (
               <button
                 onClick={() => shown.forEach((p) => { if (tray.has(p.id) === allShownSelected) tray.toggle(p); })}
@@ -282,54 +439,105 @@ export function Library() {
             )}
           </span>
         </div>
+        {index && <ActiveFilters filters={filters} onChange={setFilters} />}
+        {legacy && (
+          <p className="pt-3 text-[12.5px] text-[#98671A]">Filters and page numbers are not available right now. Search still works.</p>
+        )}
       </div>
 
-      <div className="relative mx-auto w-full max-w-[1400px] flex-1 px-7">
-        <ProgressBar on={refreshing && !isLoading} />
-        {isLoading ? (
+      {index && results.length > PAGE_SIZE && (
+        <PageBar page={visible} pages={totalPages} onGo={goTo} />
+      )}
+
+      <div ref={resultsTop} className="relative mx-auto w-full max-w-[1400px] flex-1 scroll-mt-16 px-4 sm:px-7">
+        <ProgressBar on={refreshing && !loadingFirst} />
+        {loadingFirst ? (
           <SkeletonGrid />
-        ) : !shown.length && !hasNextPage ? (
-          <p className={'py-16 text-center text-sm text-neutral-400 transition-opacity ' + (isPlaceholderData ? 'opacity-50' : '')}>
+        ) : index ? (
+          !results.length ? (
+            <p className="py-16 text-center text-sm text-neutral-400">
+              {debounced ? `Nothing matches “${debounced}”${activeCount(filters) ? ' with these filters' : ''}.` : activeCount(filters) ? 'Nothing matches these filters.' : 'Nothing here.'}
+            </p>
+          ) : (
+            <>
+              {start > 1 && (
+                <div className="pt-6 text-center">
+                  <button onClick={() => { setStart(start - 1); setLoaded(loaded + 1); }}
+                    className="min-h-10 rounded-sm border border-neutral-200 px-4 text-[13px] font-semibold text-[#2F4C69] hover:border-neutral-400">
+                    Show page {start - 1}
+                  </button>
+                </div>
+              )}
+              {pages.map((pg) => (
+                <section
+                  key={pg.n}
+                  data-page={pg.n}
+                  ref={(el) => { if (el) pageEls.current.set(pg.n, el); else pageEls.current.delete(pg.n); }}
+                  aria-label={`Page ${pg.n} of ${totalPages}`}
+                  className="scroll-mt-16"
+                >
+                  {(pg.n !== start || start > 1) && (
+                    <div className="flex items-center gap-3 pt-6 text-[11px] font-semibold uppercase tracking-[0.12em] text-neutral-400">
+                      <span>Page {pg.n}</span><span className="h-px flex-1 bg-neutral-100" />
+                    </div>
+                  )}
+                  {pg.loading && !pg.placeholder ? (
+                    <SkeletonGrid rows={6} />
+                  ) : (
+                    <div aria-busy={pg.placeholder} className={GRID + ' py-6 transition-opacity duration-150 ' + (pg.placeholder ? 'opacity-60' : '')}>
+                      {pg.items.map(card)}
+                    </div>
+                  )}
+                </section>
+              ))}
+              {lastPage < totalPages && (
+                <div ref={sentinel} className="pb-10 text-center text-[12.5px] text-neutral-400">
+                  {lastReady ? ' ' : 'Loading more…'}
+                </div>
+              )}
+            </>
+          )
+        ) : !shown.length && !old.hasNextPage ? (
+          <p className={'py-16 text-center text-sm text-neutral-400 transition-opacity ' + (old.isPlaceholderData ? 'opacity-50' : '')}>
             {debounced ? `Nothing matches “${debounced}”.` : 'Nothing here.'}
           </p>
         ) : (
           <>
-            <div
-              aria-busy={refreshing}
-              className={
-                'grid grid-cols-[repeat(auto-fill,minmax(178px,1fr))] gap-x-[22px] gap-y-[30px] py-8 transition-opacity duration-150 ' +
-                (isPlaceholderData ? 'opacity-60' : '')
-              }
-            >
-              {shown.map((p) => (
-                <Card
-                  key={p.id}
-                  product={p}
-                  selected={tray.has(p.id)}
-                  onToggle={() => tray.toggle(p)}
-                  onOpen={() => { setEditOnOpen(false); setOpen(p); }}
-                  onEditPhoto={() => { setEditOnOpen(true); setOpen(p); }}
-                  onEdit={() => setEditing(p)}
-                  onRotated={afterRotate}
-                  onDelete={async () => { await deleteProduct(p); afterDelete(p); }}
-                />
-              ))}
+            <div aria-busy={refreshing} className={GRID + ' py-8 transition-opacity duration-150 ' + (old.isPlaceholderData ? 'opacity-60' : '')}>
+              {shown.map(card)}
             </div>
-            {hasNextPage && (
-              <div ref={sentinel} className="pb-10 text-center text-[12.5px] text-neutral-400">
-                {isFetchingNextPage ? 'Loading more…' : '\u00a0'}
+            {old.hasNextPage && (
+              <div ref={oldSentinel} className="pb-10 text-center text-[12.5px] text-neutral-400">
+                {old.isFetchingNextPage ? 'Loading more…' : ' '}
               </div>
             )}
           </>
         )}
       </div>
 
-      <Tray onDone={(id) => navigate(`/links?new=${id}`)} onRotated={afterRotate} />
+      <div className="pointer-events-none sticky bottom-0 z-30">
+        {index && (
+          <div className="flex justify-end px-4 pb-4 sm:px-7">
+            <FilterButton ref={filterButton} count={activeCount(filters)} open={filtersOpen}
+              onClick={() => setFiltersOpen(true)} controls="library-filters" />
+          </div>
+        )}
+        <div className="pointer-events-auto">
+          <Tray onDone={(id) => navigate(`/links?new=${id}`)} onRotated={afterRotate}
+            knownTags={index?.tags || []} onTagged={afterTags} />
+        </div>
+      </div>
+      {filtersOpen && index && (
+        <FilterPanel id="library-filters" entries={matched} applied={filters} onApply={setFilters}
+          onClose={() => setFiltersOpen(false)} returnFocus={filterButton} />
+      )}
       {open && (
         <Detail
           key={open.id}
           product={open}
           editOnOpen={editOnOpen}
+          knownTags={index?.tags || []}
+          onTagged={afterTags}
           onClose={() => setOpen(null)}
           // Only the preview still open on that record is updated: a save that
           // finishes after the dialog closed must not open it again.
@@ -358,6 +566,7 @@ export function Library() {
             if (open) setOpen(p);
             qc.invalidateQueries({ queryKey: ['library'] });
             qc.invalidateQueries({ queryKey: ['variants'] });
+            refreshIndex();
           }}
         />
       )}
@@ -365,7 +574,7 @@ export function Library() {
         <UndoToast
           product={undo}
           onDone={() => setUndo(null)}
-          onRestored={() => { setUndo(null); qc.invalidateQueries({ queryKey: ['library'] }); }}
+          onRestored={() => { setUndo(null); qc.invalidateQueries({ queryKey: ['library'] }); refreshIndex(); }}
         />
       )}
       {creating && (
@@ -378,6 +587,7 @@ export function Library() {
             settleWaiting(p);
             qc.invalidateQueries({ queryKey: ['library'] });
             qc.invalidateQueries({ queryKey: ['variants'] });
+            refreshIndex();
             setOpen(p);
           }}
           onOpenExisting={(p) => { setCreating(null); settleWaiting(null); setOpen(p); }}
@@ -391,12 +601,58 @@ export function Library() {
             setAddingVariant(null);
             qc.invalidateQueries({ queryKey: ['library'] });
             qc.invalidateQueries({ queryKey: ['variants'] });
+            refreshIndex();
             setOpen(p);
           }}
           onOpenExisting={(p) => { setAddingVariant(null); setOpen(p); }}
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The element that scrolls this one. The shell scrolls each tab panel itself,
+ * and an observer on the window would have its margin clipped by that panel,
+ * so the next page only started loading once the very end was on screen.
+ */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if (o === 'auto' || o === 'scroll') return p;
+  }
+  return null;
+}
+
+/**
+ * Which page is in view, and a way to any other: first, previous, next, last
+ * and a page number box. Sticky, so it stays at hand while scrolling.
+ */
+function PageBar({ page, pages, onGo }: { page: number; pages: number; onGo: (p: number) => void }) {
+  const [typed, setTyped] = useState('');
+  const btn = 'grid h-10 w-10 place-items-center rounded text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F4C69]';
+  return (
+    <nav aria-label="Pages" className="sticky top-0 z-20 mt-4 border-y border-neutral-100 bg-white/95 backdrop-blur">
+      <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center gap-1 px-4 py-1.5 sm:px-7">
+        <button className={btn} onClick={() => onGo(1)} disabled={page <= 1} aria-label="First page"><ChevronsLeft className="h-4 w-4" /></button>
+        <button className={btn} onClick={() => onGo(page - 1)} disabled={page <= 1} aria-label="Previous page"><ChevronLeft className="h-4 w-4" /></button>
+        <span className="px-2 text-[13px] tabular-nums text-neutral-700" aria-live="polite" aria-atomic="true">
+          Page <b>{page.toLocaleString()}</b> of {pages.toLocaleString()}
+        </span>
+        <button className={btn} onClick={() => onGo(page + 1)} disabled={page >= pages} aria-label="Next page"><ChevronRight className="h-4 w-4" /></button>
+        <button className={btn} onClick={() => onGo(pages)} disabled={page >= pages} aria-label="Last page"><ChevronsRight className="h-4 w-4" /></button>
+        <form className="ml-auto flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (typed) { onGo(Number(typed)); setTyped(''); } }}>
+          <label className="flex items-center gap-2 text-[12.5px] text-neutral-500">
+            Go to page
+            <input inputMode="numeric" pattern="[0-9]*" value={typed}
+              onChange={(e) => setTyped(e.target.value.replace(/\D/g, ''))}
+              className="h-9 w-16 rounded-sm border border-neutral-300 px-2 text-[13px] text-neutral-900 outline-none focus:border-[#2F4C69]" />
+          </label>
+          <button type="submit" disabled={!typed}
+            className="h-9 rounded-sm border border-neutral-200 px-3 text-[12.5px] font-semibold hover:border-neutral-400 disabled:opacity-40">Go</button>
+        </form>
+      </div>
+    </nav>
   );
 }
 
@@ -418,13 +674,13 @@ function ProgressBar({ on }: { on: boolean }) {
 }
 
 /** Placeholder tiles shaped like Card, for the first load when nothing is on screen yet. */
-function SkeletonGrid() {
+function SkeletonGrid({ rows = 18 }: { rows?: number }) {
   return (
     <div
       aria-label="Loading designs"
-      className="grid grid-cols-[repeat(auto-fill,minmax(178px,1fr))] gap-x-[22px] gap-y-[30px] py-8"
+      className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-[26px] py-8 sm:grid-cols-[repeat(auto-fill,minmax(178px,1fr))] sm:gap-x-[22px] sm:gap-y-[30px]"
     >
-      {Array.from({ length: 18 }, (_, i) => (
+      {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="animate-pulse">
           <div className="aspect-[4/5] rounded-sm bg-neutral-100" />
           <div className="mt-3 h-3.5 w-3/4 rounded-sm bg-neutral-100" />
@@ -582,13 +838,15 @@ function Card({
           <i className={'h-[5px] w-[5px] shrink-0 rounded-full ' + (hasPhoto ? 'bg-[#4C7459]' : 'bg-[#98671A]')} />
           {hasPhoto ? 'Photo ready' : 'Needs photo'}
         </div>
+        <TagChips tags={product.tags} />
       </div>
     </div>
   );
 }
 
-function Detail({ product, editOnOpen, onClose, onChanged, onLayoutSaved, onCopy, onEdit, onDeleted, onOpenVariant, onAddVariant }: {
+function Detail({ product, editOnOpen, knownTags, onTagged, onClose, onChanged, onLayoutSaved, onCopy, onEdit, onDeleted, onOpenVariant, onAddVariant }: {
   product: ShowroomProduct; editOnOpen?: boolean; onClose: () => void; onChanged?: (p: ShowroomProduct) => void;
+  knownTags: string[]; onTagged: (changed: ShowroomProduct[], tag: string) => void;
   onLayoutSaved?: (id: string, layout: SlideLayout | undefined) => void;
   onCopy?: (p: ShowroomProduct) => void;
   onOpenVariant?: (p: ShowroomProduct) => void;
@@ -739,6 +997,8 @@ function Detail({ product, editOnOpen, onClose, onChanged, onLayoutSaved, onCopy
               <Row k="Photos" v={`${gallery.length}`} />
             </dl>
 
+            <TagEditor product={product} known={knownTags} onChanged={(p, t) => onTagged([p], t)} />
+
             {(variants.length > 1 || onAddVariant) && (
               <div className="mt-5">
                 {onAddVariant && (
@@ -866,8 +1126,14 @@ function Row({ k, v }: { k: string; v?: string }) {
   );
 }
 
-function Tray({ onDone, onRotated }: { onDone: (id: string) => void; onRotated: (p: ShowroomProduct) => void }) {
+function Tray({ onDone, onRotated, knownTags, onTagged }: {
+  onDone: (id: string) => void; onRotated: (p: ShowroomProduct) => void;
+  knownTags: string[]; onTagged: (changed: ShowroomProduct[], tag: string) => void;
+}) {
   const tray = useSelection();
+  const [tagging, setTagging] = useState(false);
+  const [tagText, setTagText] = useState('');
+  const [tagState, setTagState] = useState<{ done: number; total: number; tag: string; failed?: number; finished?: boolean } | null>(null);
   const [busy, setBusy] = useState<'link' | null>(null);
   const [turning, setTurning] = useState<{ done: number; total: number; failed: number } | null>(null);
   const [pptOpen, setPptOpen] = useState(false);
@@ -878,7 +1144,7 @@ function Tray({ onDone, onRotated }: { onDone: (id: string) => void; onRotated: 
 
   if (!tray.count) {
     return (
-      <div className="sticky bottom-0 border-t border-neutral-200 bg-white py-4 text-center text-[13px] text-neutral-400">
+      <div className="border-t border-neutral-200 bg-white py-4 text-center text-[13px] text-neutral-400">
         Tick a rug to start a catalog
       </div>
     );
@@ -899,6 +1165,24 @@ function Tray({ onDone, onRotated }: { onDone: (id: string) => void; onRotated: 
     setTimeout(() => setTurning(null), failed ? 6000 : 2500);
   }
 
+  // One tag on every ticked rug. Each write only adds to `tags` (arrayUnion).
+  async function tagAll() {
+    const tag = canonicalTag(tagText, knownTags);
+    if (!tag) return;
+    const list = tray.items;
+    setTagState({ done: 0, total: list.length, tag });
+    try {
+      const r = await addTagToMany(list, tag, (done, total) => setTagState({ done, total, tag }));
+      onTagged(r.done, tag);
+      setTagState({ done: list.length, total: list.length, tag, failed: r.failed.length, finished: true });
+      setTagText(''); setTagging(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not tag them.');
+      setTagState(null);
+    }
+    setTimeout(() => setTagState((s) => (s?.finished ? null : s)), 6000);
+  }
+
   async function makeLink() {
     if (!buyer.trim()) return setError('Type who this is for.');
     setBusy('link'); setError('');
@@ -912,8 +1196,8 @@ function Tray({ onDone, onRotated }: { onDone: (id: string) => void; onRotated: 
   }
 
   return (
-    <div className="sticky bottom-0 border-t border-neutral-200 bg-white">
-      <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center gap-3 px-7 py-4">
+    <div className="border-t border-neutral-200 bg-white">
+      <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center gap-3 px-4 py-4 sm:px-7">
         <span className="font-serif text-xl">{tray.count} selected</span>
         <button onClick={tray.clear} className="text-[13px] text-neutral-500 hover:text-neutral-900">Clear</button>
         {noPhotos > 0 && (
@@ -923,7 +1207,28 @@ function Tray({ onDone, onRotated }: { onDone: (id: string) => void; onRotated: 
         )}
         <div className="flex-1" />
 
-        {asking ? (
+        {tagState && (
+          <span role="status" className="text-[12.5px] text-neutral-600">
+            {!tagState.finished
+              ? `Tagging ${tagState.done} of ${tagState.total}…`
+              : tagState.failed
+                ? `Tagged ${tagState.total - tagState.failed} with ${tagState.tag}. ${tagState.failed} could not be tagged.`
+                : `Tagged ${tagState.total} with ${tagState.tag}.`}
+          </span>
+        )}
+        {tagging ? (
+          <>
+            <TagInput value={tagText} onChange={setTagText} onEnter={tagAll} known={knownTags} autoFocus
+              label={`Tag for the ${tray.count} selected`} className="w-48" />
+            <button onClick={() => { setTagging(false); setTagText(''); }} className="min-h-10 px-1 text-[13px] text-neutral-500 hover:text-neutral-900">
+              Cancel
+            </button>
+            <button onClick={tagAll} disabled={!tagText.trim() || (!!tagState && !tagState.finished)}
+              className="min-h-10 rounded-sm bg-[#2F4C69] px-[18px] text-[13px] font-semibold text-white disabled:opacity-60">
+              Tag {tray.count}
+            </button>
+          </>
+        ) : asking ? (
           <>
             <input
               autoFocus value={buyer} onChange={(e) => setBuyer(e.target.value)}
@@ -960,6 +1265,12 @@ function Tray({ onDone, onRotated }: { onDone: (id: string) => void; onRotated: 
                     : `Turned ${turning.total}. Click again to keep turning.`}
               </span>
             ) : null}
+            <button onClick={() => { setError(''); setTagging(true); }} disabled={busy !== null || (!!tagState && !tagState.finished)}
+              title="Add one tag to every selected design"
+              className="flex items-center gap-2 rounded-sm border border-neutral-200 px-[14px] py-2.5 text-[13px] font-semibold hover:border-neutral-400 disabled:opacity-60">
+              <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+              Tag selected
+            </button>
             <button onClick={rotateMains} disabled={busy !== null || (!!turning && turning.done < turning.total) || tray.count === noPhotos}
               title="Turn the main photo of every selected design 90° clockwise"
               className="flex items-center gap-2 rounded-sm border border-neutral-200 px-[14px] py-2.5 text-[13px] font-semibold hover:border-neutral-400 disabled:opacity-60">

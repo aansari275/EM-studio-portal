@@ -140,6 +140,9 @@ export async function restoreProduct(p: ShowroomProduct): Promise<void> {
   await updateDoc(isArchive(p) ? archiveRef(p) : showroomRef(p), {
     deletedAt: deleteField(),
     deletedBy: deleteField(),
+    // So the library index (libraryIndex.ts changedSince) picks the record up
+    // again when it was deleted before the last index build.
+    updatedAt: serverTimestamp(),
   });
   invalidateShowroomCache();
 }

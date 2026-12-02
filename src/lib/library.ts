@@ -27,69 +27,12 @@ import {
  */
 const EM = 'em_products';
 
-/** Matches the normalisation used when the archive was indexed. */
-export function normStyle(s: string): string {
-  return (s || '').toUpperCase().replace(/[^A-Z0-9]+/g, '-')
-    .replace(/^-|-$/g, '').replace(/^EM-/, '');
-}
+// Normalisation, tidy-up and constructions live in libraryFacets.ts (pure, shared
+// with the index builder). Re-exported so existing imports keep working.
+import { normStyle, serialOf, tidy, canonicalConstruction } from './libraryFacets';
+export { normStyle, canonicalConstruction };
 
-/** Trailing number of a style — selection sheets drop the MA/FA/CO infix. */
-function serialOf(s: string): string {
-  const bits = normStyle(s).split('-').filter((p) => /^\d+$/.test(p));
-  return bits.length ? bits[bits.length - 1] : '';
-}
-
-
-/**
- * The archive was typed by hand over years: "WOOL", "Wool" and "W OOL" are the
- * same thing, as are "Hand Woven" and "HAND WOVEN". Collapse the noise so a
- * value displays consistently and a filter can match it.
- */
-function tidy(v: unknown): string {
-  let t = (v ?? '').toString().replace(/\s+/g, ' ').trim();
-  if (!t) return '';
-  t = t.replace(/\s*Production Technique\s*:?\s*$/i, '').trim();
-  // "W OOL" -> "WOOL": a stray space inside a single word
-  t = t.replace(/\b([A-Z])\s([A-Z]{2,})\b/g, '$1$2');
-  if (t === t.toUpperCase() || t === t.toLowerCase()) {
-    t = t.toLowerCase().replace(/\b[a-z]/g, (m) => m.toUpperCase());
-  }
-  return t;
-}
-
-
-/**
- * Constructions, canonicalised.
- *
- * The archive was read out of PowerPoint decks, so one construction appears
- * under many spellings: "Hand Knotted", "Handknotted", "Han D Knotted" and
- * "H And Knotted" are the same thing, as are "Handloom" and "Hand Loom".
- * Measured over 8,000 records: 149 distinct values covering roughly eight real
- * constructions. Stripping every non-letter before matching collapses them.
- */
-const CONSTRUCTIONS: Record<string, string> = {
-  HANDKNOTTED: 'Hand Knotted',
-  HANDTUFTED: 'Hand Tufted',
-  HANDWOVEN: 'Hand Woven',
-  HANDLOOM: 'Handloom',
-  HANDLOOMTUFT: 'Handloom Tuft',
-  LOOMKNOTTED: 'Loom Knotted',
-  INDONEPALI: 'Indo Nepali',
-  NEPALI: 'Nepali',
-  PITLOOM: 'Pitloom',
-  BROADLOOM: 'Broadloom',
-  MACHINEMADE: 'Machine Made',
-  JAQUARD: 'Jacquard',
-  JACQUARD: 'Jacquard',
-};
-
-/** True only for values we recognise, so junk never becomes a filter chip. */
-export function canonicalConstruction(v: unknown): string {
-  const key = (v ?? '').toString().toUpperCase().replace(/[^A-Z]/g, '');
-  return CONSTRUCTIONS[key] || '';
-}
-
-function mapEm(id: string, d: any): ShowroomProduct {
+export function mapEm(id: string, d: any): ShowroomProduct {
   const photos: string[] = (d.photos || []).map((p: any) => p?.url).filter(Boolean);
   const style = d.styleDisplay || `EM-${d.styleKey || d.style || ''}`;
   return {
@@ -111,7 +54,8 @@ function mapEm(id: string, d: any): ShowroomProduct {
     size: tidy(d.size),
     gsm: tidy(d.gsm),
     source: 'ppt_archive',
-    tags: [],
+    // Tags added in the studio (arrayUnion on `tags`, see tags.ts).
+    tags: Array.isArray(d.tags) ? d.tags.filter((t: unknown) => typeof t === 'string') : [],
     deleted: !!d.deletedAt,
     heroPinned: !!d.heroPinned,
     slideLayout: parseSlideLayout(d.slideLayout),

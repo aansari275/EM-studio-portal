@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "index:library": "node --experimental-strip-types --no-warnings scripts/build-library-index.mts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.20",
