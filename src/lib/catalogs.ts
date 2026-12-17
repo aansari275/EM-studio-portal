@@ -195,4 +195,10 @@ export async function deleteCatalog(id: string): Promise<void> {
   await deleteDoc(doc(db, COLLECTION, id));
 }
 
-export const catalogUrl = (id: string) => `${window.location.origin}/c/${id}`;
+/**
+ * Buyer links go out on the company address, whichever address staff are
+ * signed in on. Old em-studio-portal.netlify.app links keep working: same site.
+ */
+export const LINK_ORIGIN = 'https://studio.easternmills.com';
+const isLocal = () => /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname);
+export const catalogUrl = (id: string) => `${isLocal() ? window.location.origin : LINK_ORIGIN}/c/${id}`;

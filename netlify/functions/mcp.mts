@@ -255,7 +255,9 @@ export default async (req: Request) => {
   }
 
   const { id, method, params } = msg ?? {};
-  const origin = new URL(req.url).origin;
+  // Buyer links go out on the company address, not on netlify.app.
+  const reqOrigin = new URL(req.url).origin;
+  const origin = /netlify\.app$/.test(new URL(req.url).hostname) ? 'https://studio.easternmills.com' : reqOrigin;
 
   try {
     if (method === 'initialize') {

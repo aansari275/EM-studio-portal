@@ -11,7 +11,8 @@ Simple photography portal for the studio team at Eastern Mills. Upload photos fo
 Abdul, 27 Nov 2026: "yes push that. dont ask me. push whatever we build from now on for studi portal". So for this repo only, finished and tested work is pushed to `main` (live) without asking first. Still required: fetch and rebase, `npm test`, `npm run build`, no sign-in bypass in the commit, then check the deploy on the live site and report what went out. This does not cover deleting data, Firestore or Storage rule changes, or anything outside this repo.
 
 ## Links
-- **Live URL:** https://em-studio-portal.netlify.app
+- **Live URL:** https://em-studio-portal.netlify.app (staff sign in here)
+- **Buyer link address (17 Dec 2026):** https://studio.easternmills.com/c/<id>. Custom domain on this Netlify site (DNS zone is in the same Netlify account, wildcard certificate). `catalogUrl()` and the MCP connector always hand out this address; old netlify.app links still open. Staff sign in stays on netlify.app until `studio.easternmills.com` is added to Firebase Auth authorized domains.
 - **GitHub:** https://github.com/aansari275/EM-studio-portal
 - **Netlify:** https://app.netlify.com/projects/em-studio-portal
 - **Site ID:** fec3a32b-60bc-4ad6-acab-2e915f5dafb3
