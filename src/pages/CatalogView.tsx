@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Download, FileText } from 'lucide-react';
+import { Download, FileText, Maximize2, X } from 'lucide-react';
 import { saveBlob } from '../lib/download';
 import { PROFILE_DOWNLOAD_NAME } from '../lib/companyProfiles';
 import { useQuery } from '@tanstack/react-query';
 import { getCatalog, isExpired, recordCatalogView } from '../lib/catalogs';
 import { thumb } from '../lib/img';
+
+// The PDF renderer is only fetched when a buyer opens the preview.
+const PdfPages = lazy(() => import('../components/PdfPages'));
 
 /**
  * The page a buyer opens. Public, no sign-in.
@@ -111,12 +114,26 @@ export function CatalogView() {
 }
 
 /**
- * The company profile sent with the link. View opens the PDF in a new tab (the
- * browser's own viewer, which also works on a phone); Download saves it. The
- * buyer is never told which version of the profile this is.
+ * The company profile sent with the link. One button: it opens the PDF as a
+ * preview over the page, with a download icon in the corner for a buyer who
+ * wants to keep it. The buyer is never told which version of the profile this is.
+ *
+ * A native <dialog> gives the focus trap, Escape to close and the backdrop for
+ * free. The pages are drawn by PdfPages, not an iframe, because phone browsers
+ * cannot be relied on to show a PDF inside a page. "Open full screen" still
+ * hands the file to the device's own viewer for anyone who prefers that.
  */
 function ProfileLinks({ url }: { url: string }) {
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
 
   async function download() {
     setBusy(true);
@@ -132,21 +149,46 @@ function ProfileLinks({ url }: { url: string }) {
     }
   }
 
-  const btn = 'inline-flex min-h-10 items-center gap-2 rounded-sm border px-4 text-[13px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69]';
+  const icon = 'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69]';
   return (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Company profile">
-      <span className="mr-1 text-[12px] uppercase tracking-[0.1em] text-neutral-400">Company profile</span>
-      <a href={url} target="_blank" rel="noreferrer"
-        className={btn + ' border-[#2F4C69] bg-[#2F4C69] text-white hover:bg-[#243b52]'}>
+    <>
+      <button type="button" onClick={() => setOpen(true)}
+        className="inline-flex min-h-10 items-center gap-2 rounded-sm border border-[#2F4C69] bg-[#2F4C69] px-4 text-[13px] font-semibold text-white hover:bg-[#243b52] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69]">
         <FileText className="h-4 w-4" aria-hidden="true" />
-        View
-      </a>
-      <button type="button" onClick={download} disabled={busy}
-        className={btn + ' border-neutral-300 text-neutral-900 hover:border-neutral-500 disabled:opacity-60'}>
-        <Download className="h-4 w-4" aria-hidden="true" />
-        {busy ? 'Downloading…' : 'Download'}
+        Company profile
       </button>
-    </div>
+
+      <dialog ref={ref} aria-labelledby="profile-title"
+        onClose={() => setOpen(false)}
+        // a click on the dimmed area around the sheet closes it
+        onClick={(e) => { if (e.target === ref.current) setOpen(false); }}
+        className="m-auto h-[94dvh] max-h-none w-[min(1200px,100vw)] max-w-none overflow-hidden bg-white p-0 shadow-2xl backdrop:bg-black/60 sm:w-[min(1200px,94vw)] sm:rounded-sm">
+        {open && (
+          <div className="flex h-full flex-col">
+            <div className="flex items-center gap-1 border-b border-neutral-200 py-1.5 pl-4 pr-1.5">
+              <h2 id="profile-title" className="mr-auto truncate font-serif text-[17px] font-normal text-neutral-900">
+                Company profile
+              </h2>
+              <a href={url} target="_blank" rel="noreferrer" className={icon} aria-label="Open full screen" title="Open full screen">
+                <Maximize2 className="h-[18px] w-[18px]" aria-hidden="true" />
+              </a>
+              <button type="button" onClick={download} disabled={busy} className={icon}
+                aria-label={busy ? 'Downloading' : 'Download'} title="Download">
+                <Download className={'h-[18px] w-[18px]' + (busy ? ' animate-pulse' : '')} aria-hidden="true" />
+              </button>
+              <button type="button" onClick={() => setOpen(false)} className={icon} aria-label="Close" title="Close">
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1">
+              <Suspense fallback={<p role="status" className="py-16 text-center text-sm text-neutral-500">Loading the preview…</p>}>
+                <PdfPages key={url} url={url} />
+              </Suspense>
+            </div>
+          </div>
+        )}
+      </dialog>
+    </>
   );
 }
 
