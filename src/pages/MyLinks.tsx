@@ -5,10 +5,10 @@ import {
   listCatalogs, deleteCatalog, catalogUrl, isExpired, relativeDay, type Catalog,
 } from '../lib/catalogs';
 import { EditLink } from '../components/EditLink';
-import { FileText } from 'lucide-react';
+import { FileText, Film } from 'lucide-react';
 import { useCompanyProfiles } from '../lib/useCompanyProfiles';
 import {
-  PROFILE_KINDS, profileFileProblem, profileLabel, uploadCompanyProfile, type ProfileKey,
+  PROFILE_KINDS, filmFileProblem, profileFileProblem, profileLabel, uploadCompanyFilm, uploadCompanyProfile, type ProfileKey,
 } from '../lib/companyProfiles';
 import { currentUserEmail } from '../lib/auth';
 
@@ -63,19 +63,21 @@ export function MyLinks() {
 function CompanyProfilesPanel() {
   const qc = useQueryClient();
   const { data: profiles, isLoading, isError } = useCompanyProfiles();
-  const [busy, setBusy] = useState<ProfileKey | null>(null);
+  // which slot is uploading: "high-end" for its PDF, "high-end:film" for its film
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
 
-  async function upload(key: ProfileKey, file: File | undefined) {
+  async function upload(key: ProfileKey, file: File | undefined, film = false) {
     if (!file) return;
-    const problem = profileFileProblem(file);
+    const problem = film ? filmFileProblem(file) : profileFileProblem(file);
     if (problem) return setError(problem);
-    setBusy(key); setError('');
+    setBusy(film ? `${key}:film` : key); setError('');
     try {
-      await uploadCompanyProfile(key, file, currentUserEmail() || undefined);
+      if (film) await uploadCompanyFilm(key, file, currentUserEmail() || undefined);
+      else await uploadCompanyProfile(key, file, currentUserEmail() || undefined);
       await qc.invalidateQueries({ queryKey: ['company-profiles'] });
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not upload the PDF.');
+      setError(e instanceof Error ? e.message : 'Could not upload the file.');
     } finally {
       setBusy(null);
     }
@@ -88,12 +90,14 @@ function CompanyProfilesPanel() {
       </h2>
       <p className="mt-1 text-[12.5px] text-neutral-500">
         Upload each PDF once. Then pick one when you create or edit a link, and the buyer can view or download it.
+        A film is optional: if a profile has one, it goes on the link with the PDF.
       </p>
       <ul className="mt-3 grid gap-3 sm:grid-cols-2">
         {PROFILE_KINDS.map((k) => {
           const p = profiles?.[k.key];
           return (
-            <li key={k.key} className="flex items-center gap-3 rounded-sm border border-neutral-200 px-4 py-3">
+            <li key={k.key} className="rounded-sm border border-neutral-200">
+             <div className="flex items-center gap-3 px-4 py-3">
               <FileText className={'h-5 w-5 shrink-0 ' + (p ? 'text-[#2F4C69]' : 'text-neutral-300')} aria-hidden="true" />
               <div className="min-w-0 flex-1">
                 <div className="text-[13.5px] font-semibold leading-tight">{k.label}</div>
@@ -115,6 +119,30 @@ function CompanyProfilesPanel() {
                   aria-label={`${p ? 'Replace' : 'Upload'} the PDF for ${k.label}`}
                   onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; upload(k.key, f); }} />
               </label>
+             </div>
+             {/* The film sits under its PDF: it only makes sense once there is a profile to go with. */}
+             {p && (
+              <div className="flex items-center gap-3 border-t border-neutral-100 px-4 py-2.5">
+                <Film className={'h-5 w-5 shrink-0 ' + (p.film ? 'text-[#2F4C69]' : 'text-neutral-300')} aria-hidden="true" />
+                <div className="min-w-0 flex-1 truncate text-[12px] text-neutral-400">
+                  {p.film
+                    ? `${p.film.fileName} · ${(p.film.size / 1048576).toFixed(1)} MB${p.film.updatedAt ? ` · ${relativeDay(p.film.updatedAt)}` : ''}`
+                    : 'No film yet'}
+                </div>
+                {p.film && (
+                  <a href={p.film.url} target="_blank" rel="noreferrer" className="text-[13px] text-neutral-500 hover:text-neutral-900">
+                    View
+                  </a>
+                )}
+                <label className={'cursor-pointer text-[13px] font-semibold text-[#2F4C69] hover:underline focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#2F4C69] ' +
+                  (busy ? 'pointer-events-none opacity-60' : '')}>
+                  {busy === `${k.key}:film` ? 'Uploading…' : p.film ? 'Replace' : 'Upload film'}
+                  <input type="file" accept="video/mp4,.mp4" className="sr-only" disabled={!!busy}
+                    aria-label={`${p.film ? 'Replace' : 'Upload'} the film for ${k.label}`}
+                    onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; upload(k.key, f, true); }} />
+                </label>
+              </div>
+             )}
             </li>
           );
         })}
@@ -159,7 +187,7 @@ function Row({ catalog, onDeleted }: { catalog: Catalog; onDeleted: () => void }
           {catalog.items.length} {catalog.items.length === 1 ? 'rug' : 'rugs'}
           {when ? ` · ${when}` : ''}
           {catalog.updatedAt ? ` · Edited ${relativeDay(catalog.updatedAt)}` : ''}
-          {catalog.profile ? ` · Profile: ${profileLabel(catalog.profile.key)}` : ''}
+          {catalog.profile ? ` · Profile: ${profileLabel(catalog.profile.key)}${catalog.profile.filmUrl ? ' with film' : ''}` : ''}
           {catalog.expiresAt ? ` · ${expired ? 'Expired' : 'Expires'} ${day(catalog.expiresAt)}` : ''}
         </div>
         <div className={'text-[12px] ' + (catalog.views ? 'text-neutral-500' : 'text-neutral-400')}>{opened}</div>

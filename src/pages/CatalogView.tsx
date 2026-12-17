@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Download, FileText, Maximize2, X } from 'lucide-react';
+import { Download, FileText, Maximize2, Play, X } from 'lucide-react';
 import { saveBlob } from '../lib/download';
 import { PROFILE_DOWNLOAD_NAME } from '../lib/companyProfiles';
 import { useQuery } from '@tanstack/react-query';
@@ -71,7 +71,12 @@ export function CatalogView() {
             {when ? ` · ${when}` : ''}
           </p>
         </div>
-        {data.profile && <ProfileLinks url={data.profile.url} />}
+        {data.profile && (
+          <div className="flex flex-wrap items-center gap-2">
+            {data.profile.filmUrl && <FilmLink url={data.profile.filmUrl} />}
+            <ProfileLinks url={data.profile.url} />
+          </div>
+        )}
       </header>
 
       <div className="grid grid-cols-[repeat(auto-fill,minmax(205px,1fr))] gap-x-6 gap-y-9 p-4 sm:p-8">
@@ -185,6 +190,51 @@ function ProfileLinks({ url }: { url: string }) {
                 <PdfPages key={url} url={url} />
               </Suspense>
             </div>
+          </div>
+        )}
+      </dialog>
+    </>
+  );
+}
+
+/**
+ * The short film that goes with the company profile. Same idea as the PDF: one
+ * button, and it plays over the page. The player is only on the page while the
+ * sheet is open, so closing it stops the sound, and nothing is downloaded until
+ * the buyer asks to watch.
+ */
+function FilmLink({ url }: { url: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}
+        className="inline-flex min-h-10 items-center gap-2 rounded-sm border border-neutral-300 px-4 text-[13px] font-semibold text-neutral-900 hover:border-neutral-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69]">
+        <Play className="h-4 w-4" aria-hidden="true" />
+        Watch the film
+      </button>
+
+      <dialog ref={ref} aria-label="Eastern Mills film"
+        onClose={() => setOpen(false)}
+        onClick={(e) => { if (e.target === ref.current) setOpen(false); }}
+        className="m-auto w-[min(1200px,100vw)] max-w-none overflow-visible bg-transparent p-0 backdrop:bg-black/80 sm:w-[min(1200px,94vw)]">
+        {open && (
+          <div className="relative">
+            <button type="button" onClick={() => setOpen(false)} aria-label="Close" title="Close"
+              className="absolute -top-11 right-1 inline-flex h-10 w-10 items-center justify-center rounded-sm text-white hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+            {/* The frame keeps the film's own 16 by 9 shape at any width, so it is never stretched. */}
+            <video src={url} controls autoPlay playsInline preload="metadata"
+              className="block aspect-video max-h-[82dvh] w-full bg-black object-contain" />
           </div>
         )}
       </dialog>

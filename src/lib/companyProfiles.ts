@@ -25,18 +25,30 @@ export interface CompanyProfile {
   fileName: string;
   size: number;
   updatedAt?: string;
+  /** The short film that goes with this profile, if one was uploaded. */
+  film?: ProfileFilm;
+}
+
+export interface ProfileFilm {
+  url: string;
+  fileName: string;
+  size: number;
+  updatedAt?: string;
 }
 
 /** What a link carries. No label: the buyer must not see the segment. */
 export interface CatalogProfile {
   key: ProfileKey;
   url: string;
+  /** Address of the film, when the profile had one at the time the link was made. */
+  filmUrl?: string;
 }
 
 export type CompanyProfiles = Partial<Record<ProfileKey, CompanyProfile>>;
 
 const REF = () => doc(db, 'config', 'studio_company_profiles');
 export const PROFILE_MAX_MB = 40;
+export const FILM_MAX_MB = 80;
 /** The name the buyer's download gets, whichever version it is. */
 export const PROFILE_DOWNLOAD_NAME = 'Eastern Mills Company Profile.pdf';
 
@@ -48,9 +60,11 @@ export const isProfileKey = (v: unknown): v is ProfileKey =>
 
 /** Reads a stored link profile, dropping anything malformed. */
 export function parseCatalogProfile(v: unknown): CatalogProfile | undefined {
-  const p = v as { key?: unknown; url?: unknown } | null | undefined;
+  const p = v as { key?: unknown; url?: unknown; filmUrl?: unknown } | null | undefined;
   if (!p || !isProfileKey(p.key) || typeof p.url !== 'string' || !/^https:\/\//.test(p.url)) return undefined;
-  return { key: p.key, url: p.url };
+  const out: CatalogProfile = { key: p.key, url: p.url };
+  if (typeof p.filmUrl === 'string' && /^https:\/\//.test(p.filmUrl)) out.filmUrl = p.filmUrl;
+  return out;
 }
 
 /** Why a chosen file cannot be used, or '' when it can. */
@@ -58,6 +72,15 @@ export function profileFileProblem(file: { name: string; type: string; size: num
   const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   if (!pdf) return 'The company profile has to be a PDF.';
   if (file.size > PROFILE_MAX_MB * 1024 * 1024) return `That PDF is over ${PROFILE_MAX_MB} MB. Export a smaller one.`;
+  if (!file.size) return 'That file is empty.';
+  return '';
+}
+
+/** Why a chosen film cannot be used, or '' when it can. MP4 only: it plays on every phone and laptop. */
+export function filmFileProblem(file: { name: string; type: string; size: number }): string {
+  const mp4 = file.type === 'video/mp4' || /\.mp4$/i.test(file.name);
+  if (!mp4) return 'The film has to be an MP4.';
+  if (file.size > FILM_MAX_MB * 1024 * 1024) return `That film is over ${FILM_MAX_MB} MB. Export a smaller one.`;
   if (!file.size) return 'That file is empty.';
   return '';
 }
@@ -76,6 +99,15 @@ export async function getCompanyProfiles(): Promise<CompanyProfiles> {
       size: typeof p.size === 'number' ? p.size : 0,
       updatedAt: (p.updatedAt as { toDate?: () => Date })?.toDate?.().toISOString(),
     };
+    const f = p.film as Record<string, unknown> | undefined;
+    if (f && typeof f.url === 'string' && f.url) {
+      out[key]!.film = {
+        url: f.url,
+        fileName: (f.fileName as string) || 'film.mp4',
+        size: typeof f.size === 'number' ? f.size : 0,
+        updatedAt: (f.updatedAt as { toDate?: () => Date })?.toDate?.().toISOString(),
+      };
+    }
   }
   return out;
 }
@@ -95,5 +127,29 @@ export async function uploadCompanyProfile(key: ProfileKey, file: File, by?: str
   }, { merge: true });
 }
 
-export const forLink = (p: CompanyProfile | undefined): CatalogProfile | null =>
-  p ? { key: p.key, url: p.url } : null;
+/**
+ * Upload (or replace) the film for one version. It sits beside the PDF in the
+ * same config entry, so the merge leaves the PDF as it is. Like the PDF, the
+ * old file stays in Storage for links already sent.
+ */
+export async function uploadCompanyFilm(key: ProfileKey, file: File, by?: string): Promise<void> {
+  const problem = filmFileProblem(file);
+  if (problem) throw new Error(problem);
+  const path = `company-profiles/${key}-film-${Date.now()}.mp4`;
+  const r = ref(storage, path);
+  await uploadBytes(r, file, { contentType: 'video/mp4' });
+  const url = await getDownloadURL(r);
+  await setDoc(REF(), {
+    profiles: {
+      [key]: { film: { url, path, fileName: file.name, size: file.size, updatedAt: serverTimestamp(), updatedBy: by || null } },
+    },
+  }, { merge: true });
+}
+
+/** The copy a link keeps. Firestore rejects undefined, so the film is only set when there is one. */
+export function forLink(p: CompanyProfile | undefined): CatalogProfile | null {
+  if (!p) return null;
+  const out: CatalogProfile = { key: p.key, url: p.url };
+  if (p.film?.url) out.filmUrl = p.film.url;
+  return out;
+}
