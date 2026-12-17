@@ -10,6 +10,9 @@ import { currentUserEmail } from '../lib/auth';
 import { heroImage, thumb } from '../lib/img';
 import { useTabActive, useUnsavedWork } from '../lib/tabContext';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ProfilePicker } from './ProfilePicker';
+import { useCompanyProfiles } from '../lib/useCompanyProfiles';
+import { forLink, type ProfileKey } from '../lib/companyProfiles';
 
 /**
  * Edit a buyer link that is already out: rename it, change what each rug says,
@@ -28,6 +31,9 @@ export function EditLink({ catalog, onClose, onSaved }: {
   const [items, setItems] = useState<CatalogItem[]>(catalog.items);
   /** -1 = leave the expiry as it is. */
   const [expiry, setExpiry] = useState(-1);
+  const [profileKey, setProfileKey] = useState<string>(catalog.profile?.key || '');
+  const profiles = useCompanyProfiles().data;
+  const profileChanged = profileKey !== (catalog.profile?.key || '');
   const [term, setTerm] = useState('');
   const [debounced, setDebounced] = useState('');
   const [saving, setSaving] = useState(false);
@@ -37,7 +43,7 @@ export function EditLink({ catalog, onClose, onSaved }: {
   const panel = useRef<HTMLFormElement>(null);
   const first = useRef<HTMLInputElement>(null);
 
-  const dirty = buyer.trim() !== catalog.buyer.trim() || expiry !== -1 || !sameItems(items, catalog.items);
+  const dirty = buyer.trim() !== catalog.buyer.trim() || expiry !== -1 || profileChanged || !sameItems(items, catalog.items);
   useUnsavedWork(dirty ? 'This link has changes that are not saved.' : null);
 
   const close = () => (dirty && !saving ? setLeaving(true) : onClose());
@@ -90,7 +96,12 @@ export function EditLink({ catalog, onClose, onSaved }: {
     try {
       await updateCatalog(
         catalog.id,
-        { buyer, items, expiresInDays: expiry === -1 ? undefined : expiry },
+        {
+          buyer, items,
+          expiresInDays: expiry === -1 ? undefined : expiry,
+          // untouched = the link keeps the PDF it was sent with
+          profile: profileChanged ? forLink(profiles?.[profileKey as ProfileKey]) : undefined,
+        },
         currentUserEmail() || undefined,
       );
       onSaved();
@@ -135,6 +146,11 @@ export function EditLink({ catalog, onClose, onSaved }: {
                 ))}
               </select>
             </label>
+            <label className="text-[11px] font-semibold uppercase tracking-[0.1em] text-neutral-400">
+              Company profile
+              <ProfilePicker value={profileKey} onChange={setProfileKey} profiles={profiles}
+                className={field + ' mt-1 block text-sm font-normal normal-case tracking-normal text-neutral-900'} />
+            </label>
           </div>
 
           <section aria-labelledby={`${ids}-rugs`}>
@@ -149,7 +165,7 @@ export function EditLink({ catalog, onClose, onSaved }: {
                 <li key={itemKey(it)} className="flex gap-3 py-3">
                   <img src={thumb(it.image, 200)} alt="" loading="lazy" decoding="async"
                     className="h-[76px] w-[61px] shrink-0 rounded-sm bg-white object-cover shadow-[inset_0_0_0_1px_rgba(0,0,0,0.06)]" />
-                  <div className="grid min-w-0 flex-1 grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="grid min-w-0 flex-1 grid-cols-2 content-center items-start gap-2 sm:grid-cols-4">
                     <input aria-label={`Name of rug ${i + 1}`} placeholder="Name" value={it.displayName}
                       onChange={(e) => setField(i, 'displayName', e.target.value)} className={field + ' font-semibold'} />
                     <input aria-label={`Construction of rug ${i + 1}`} placeholder="Construction" value={it.construction || ''}

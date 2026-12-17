@@ -20,6 +20,9 @@ import { addTagToMany } from '../lib/tags';
 import { useSelection } from '../lib/selection';
 const PptDialog = lazy(() => import('../components/PptDialog'));
 import { createCatalog, catalogUrl, EXPIRY_CHOICES } from '../lib/catalogs';
+import { ProfilePicker } from '../components/ProfilePicker';
+import { useCompanyProfiles } from '../lib/useCompanyProfiles';
+import { forLink, type ProfileKey } from '../lib/companyProfiles';
 import { currentUserEmail } from '../lib/auth';
 import { thumb, heroImage, orderedImages } from '../lib/img';
 import { NewProduct, type NewProductInitial } from '../components/NewProduct';
@@ -1156,6 +1159,8 @@ function Tray({ onDone, onRotated, knownTags, onTagged }: {
   const [asking, setAsking] = useState(false);
   const [buyer, setBuyer] = useState('');
   const [expiryDays, setExpiryDays] = useState(0);
+  const [profileKey, setProfileKey] = useState('');
+  const profiles = useCompanyProfiles().data;
   const [error, setError] = useState('');
 
   if (!tray.count) {
@@ -1203,9 +1208,10 @@ function Tray({ onDone, onRotated, knownTags, onTagged }: {
     if (!buyer.trim()) return setError('Type who this is for.');
     setBusy('link'); setError('');
     try {
-      const id = await createCatalog(tray.items, buyer, currentUserEmail() || undefined, expiryDays);
+      const id = await createCatalog(tray.items, buyer, currentUserEmail() || undefined, expiryDays,
+        forLink(profiles?.[profileKey as ProfileKey]));
       await navigator.clipboard.writeText(catalogUrl(id)).catch(() => {});
-      tray.clear(); setAsking(false); setBuyer(''); setExpiryDays(0); onDone(id);
+      tray.clear(); setAsking(false); setBuyer(''); setExpiryDays(0); setProfileKey(''); onDone(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not create the link.');
     } finally { setBusy(null); }
@@ -1262,6 +1268,8 @@ function Tray({ onDone, onRotated, knownTags, onTagged }: {
                 {EXPIRY_CHOICES.map((c) => <option key={c.days} value={c.days}>{c.label}</option>)}
               </select>
             </label>
+            <ProfilePicker value={profileKey} onChange={setProfileKey} profiles={profiles}
+              className="max-w-[230px] border-b border-neutral-300 bg-transparent pb-1 text-sm text-neutral-900 outline-none focus:border-[#2F4C69]" />
             <button onClick={() => { setAsking(false); setError(''); }} className="px-1 text-[13px] text-neutral-500 hover:text-neutral-900">
               Cancel
             </button>

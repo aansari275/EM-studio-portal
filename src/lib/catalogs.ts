@@ -6,6 +6,7 @@ import { db } from './firebase';
 import type { ShowroomProduct } from './firebase';
 import { heroImage } from './img';
 import { cleanItems } from './catalogEdit';
+import { parseCatalogProfile, type CatalogProfile } from './companyProfiles';
 
 /**
  * Shareable buyer catalogs.
@@ -42,6 +43,8 @@ export interface Catalog {
   expiresAt?: string;
   /** Set when the link was edited after it was made. */
   updatedAt?: string;
+  /** The company profile PDF sent with this link, if one was chosen. */
+  profile?: CatalogProfile;
 }
 
 /** Offered when a link is made. 0 means it never expires. */
@@ -82,7 +85,8 @@ export async function createCatalog(
   products: ShowroomProduct[],
   buyer: string,
   createdBy?: string,
-  expiresInDays = 0
+  expiresInDays = 0,
+  profile: CatalogProfile | null = null
 ): Promise<string> {
   const withPhotos = products.filter((p) => heroImage(p));
   if (!withPhotos.length) throw new Error('None of the selected rugs have a photo yet.');
@@ -93,6 +97,7 @@ export async function createCatalog(
     buyer: buyer.trim(),
     items: withPhotos.map(toItem),
     createdBy: createdBy || null,
+    profile,
     createdAt: serverTimestamp(),
     // Counted from the browser clock, which is fine for a 7 to 90 day window.
     expiresAt: expiresInDays > 0 ? Timestamp.fromMillis(Date.now() + expiresInDays * 86_400_000) : null,
@@ -114,6 +119,7 @@ function fromDoc(id: string, d: Record<string, unknown>): Catalog {
     lastViewedAt: iso(d.lastViewedAt),
     expiresAt: iso(d.expiresAt),
     updatedAt: iso(d.updatedAt),
+    profile: parseCatalogProfile(d.profile),
   };
 }
 
@@ -150,11 +156,12 @@ export async function recordCatalogView(id: string): Promise<void> {
  * written: the open count and created date are left alone.
  *
  * `expiresInDays`: undefined keeps the expiry as it is, 0 removes it, any other
- * number counts from now.
+ * number counts from now. `profile`: undefined keeps the company profile as it
+ * is, null takes it off, anything else replaces it.
  */
 export async function updateCatalog(
   id: string,
-  change: { buyer: string; items: CatalogItem[]; expiresInDays?: number },
+  change: { buyer: string; items: CatalogItem[]; expiresInDays?: number; profile?: CatalogProfile | null },
   updatedBy?: string
 ): Promise<void> {
   const items = cleanItems(change.items).filter((it) => it.image);
@@ -165,6 +172,7 @@ export async function updateCatalog(
     updatedAt: serverTimestamp(),
     updatedBy: updatedBy || null,
   };
+  if (change.profile !== undefined) data.profile = change.profile;
   if (change.expiresInDays !== undefined) {
     data.expiresAt = change.expiresInDays > 0
       ? Timestamp.fromMillis(Date.now() + change.expiresInDays * 86_400_000)

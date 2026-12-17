@@ -5,6 +5,12 @@ import {
   listCatalogs, deleteCatalog, catalogUrl, isExpired, relativeDay, type Catalog,
 } from '../lib/catalogs';
 import { EditLink } from '../components/EditLink';
+import { FileText } from 'lucide-react';
+import { useCompanyProfiles } from '../lib/useCompanyProfiles';
+import {
+  PROFILE_KINDS, profileFileProblem, profileLabel, uploadCompanyProfile, type ProfileKey,
+} from '../lib/companyProfiles';
+import { currentUserEmail } from '../lib/auth';
 
 export function MyLinks() {
   const [params] = useSearchParams();
@@ -30,6 +36,8 @@ export function MyLinks() {
           </div>
         )}
 
+        <CompanyProfilesPanel />
+
         {isLoading ? (
           <p className="py-14 text-sm text-neutral-400">Loading…</p>
         ) : !catalogs.length ? (
@@ -45,6 +53,74 @@ export function MyLinks() {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The two company profile PDFs. Uploaded once here, then picked with one click
+ * when a link is made or edited. Replacing a PDF changes new links only.
+ */
+function CompanyProfilesPanel() {
+  const qc = useQueryClient();
+  const { data: profiles, isLoading, isError } = useCompanyProfiles();
+  const [busy, setBusy] = useState<ProfileKey | null>(null);
+  const [error, setError] = useState('');
+
+  async function upload(key: ProfileKey, file: File | undefined) {
+    if (!file) return;
+    const problem = profileFileProblem(file);
+    if (problem) return setError(problem);
+    setBusy(key); setError('');
+    try {
+      await uploadCompanyProfile(key, file, currentUserEmail() || undefined);
+      await qc.invalidateQueries({ queryKey: ['company-profiles'] });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not upload the PDF.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section aria-labelledby="profiles-h" className="mt-8">
+      <h2 id="profiles-h" className="text-[11px] font-semibold uppercase tracking-[0.1em] text-neutral-400">
+        Company profiles
+      </h2>
+      <p className="mt-1 text-[12.5px] text-neutral-500">
+        Upload each PDF once. Then pick one when you create or edit a link, and the buyer can view or download it.
+      </p>
+      <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+        {PROFILE_KINDS.map((k) => {
+          const p = profiles?.[k.key];
+          return (
+            <li key={k.key} className="flex items-center gap-3 rounded-sm border border-neutral-200 px-4 py-3">
+              <FileText className={'h-5 w-5 shrink-0 ' + (p ? 'text-[#2F4C69]' : 'text-neutral-300')} aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13.5px] font-semibold leading-tight">{k.label}</div>
+                <div className="truncate text-[12px] text-neutral-400">
+                  {isLoading ? 'Loading…' : isError ? 'Could not load' : p
+                    ? `${p.fileName} · ${(p.size / 1048576).toFixed(1)} MB${p.updatedAt ? ` · ${relativeDay(p.updatedAt)}` : ''}`
+                    : 'No PDF yet'}
+                </div>
+              </div>
+              {p && (
+                <a href={p.url} target="_blank" rel="noreferrer" className="text-[13px] text-neutral-500 hover:text-neutral-900">
+                  View
+                </a>
+              )}
+              <label className={'cursor-pointer text-[13px] font-semibold text-[#2F4C69] hover:underline focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#2F4C69] ' +
+                (busy ? 'pointer-events-none opacity-60' : '')}>
+                {busy === k.key ? 'Uploading…' : p ? 'Replace' : 'Upload PDF'}
+                <input type="file" accept="application/pdf,.pdf" className="sr-only" disabled={!!busy}
+                  aria-label={`${p ? 'Replace' : 'Upload'} the PDF for ${k.label}`}
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; upload(k.key, f); }} />
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      {error && <p role="alert" className="mt-2 text-[12.5px] text-red-600">{error}</p>}
+    </section>
   );
 }
 
@@ -83,6 +159,7 @@ function Row({ catalog, onDeleted }: { catalog: Catalog; onDeleted: () => void }
           {catalog.items.length} {catalog.items.length === 1 ? 'rug' : 'rugs'}
           {when ? ` · ${when}` : ''}
           {catalog.updatedAt ? ` · Edited ${relativeDay(catalog.updatedAt)}` : ''}
+          {catalog.profile ? ` · Profile: ${profileLabel(catalog.profile.key)}` : ''}
           {catalog.expiresAt ? ` · ${expired ? 'Expired' : 'Expires'} ${day(catalog.expiresAt)}` : ''}
         </div>
         <div className={'text-[12px] ' + (catalog.views ? 'text-neutral-500' : 'text-neutral-400')}>{opened}</div>
