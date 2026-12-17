@@ -5,6 +5,7 @@ import {
 import { db } from './firebase';
 import type { ShowroomProduct } from './firebase';
 import { heroImage } from './img';
+import { cleanItems } from './catalogEdit';
 
 /**
  * Shareable buyer catalogs.
@@ -39,6 +40,8 @@ export interface Catalog {
   lastViewedAt?: string;
   /** After this the buyer sees an expiry notice instead of the rugs. */
   expiresAt?: string;
+  /** Set when the link was edited after it was made. */
+  updatedAt?: string;
 }
 
 /** Offered when a link is made. 0 means it never expires. */
@@ -60,7 +63,8 @@ function makeId(len = 7): string {
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
 }
 
-function toItem(p: ShowroomProduct): CatalogItem {
+/** The frozen copy of one library rug, as it goes into a link. */
+export function toItem(p: ShowroomProduct): CatalogItem {
   const item: CatalogItem = {
     styleNumber: p.styleNumber || p.baseStyleNumber || '',
     displayName: p.displayName || p.baseStyleNumber || 'Untitled',
@@ -109,6 +113,7 @@ function fromDoc(id: string, d: Record<string, unknown>): Catalog {
     views: typeof d.views === 'number' ? d.views : 0,
     lastViewedAt: iso(d.lastViewedAt),
     expiresAt: iso(d.expiresAt),
+    updatedAt: iso(d.updatedAt),
   };
 }
 
@@ -137,6 +142,35 @@ export async function recordCatalogView(id: string): Promise<void> {
     /* storage blocked: count it anyway, a rare double count beats none */
   }
   await updateDoc(doc(db, COLLECTION, id), { views: increment(1), lastViewedAt: serverTimestamp() });
+}
+
+/**
+ * Change a link that is already out. The address stays the same, so the buyer
+ * sees the new selection the next time they open it. Only these fields are
+ * written: the open count and created date are left alone.
+ *
+ * `expiresInDays`: undefined keeps the expiry as it is, 0 removes it, any other
+ * number counts from now.
+ */
+export async function updateCatalog(
+  id: string,
+  change: { buyer: string; items: CatalogItem[]; expiresInDays?: number },
+  updatedBy?: string
+): Promise<void> {
+  const items = cleanItems(change.items).filter((it) => it.image);
+  if (!items.length) throw new Error('A link needs at least one rug. Delete the link instead.');
+  const data: Record<string, unknown> = {
+    buyer: change.buyer.trim(),
+    items,
+    updatedAt: serverTimestamp(),
+    updatedBy: updatedBy || null,
+  };
+  if (change.expiresInDays !== undefined) {
+    data.expiresAt = change.expiresInDays > 0
+      ? Timestamp.fromMillis(Date.now() + change.expiresInDays * 86_400_000)
+      : null;
+  }
+  await updateDoc(doc(db, COLLECTION, id), data);
 }
 
 /** "today", "yesterday", "5 days ago", "3 weeks ago", else a date. */

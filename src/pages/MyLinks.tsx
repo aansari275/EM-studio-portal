@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   listCatalogs, deleteCatalog, catalogUrl, isExpired, relativeDay, type Catalog,
 } from '../lib/catalogs';
+import { EditLink } from '../components/EditLink';
 
 export function MyLinks() {
   const [params] = useSearchParams();
@@ -48,6 +49,7 @@ export function MyLinks() {
 }
 
 function Row({ catalog, onDeleted }: { catalog: Catalog; onDeleted: () => void }) {
+  const [editing, setEditing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const url = catalogUrl(catalog.id);
@@ -80,6 +82,7 @@ function Row({ catalog, onDeleted }: { catalog: Catalog; onDeleted: () => void }
         <div className="text-[12px] text-neutral-400">
           {catalog.items.length} {catalog.items.length === 1 ? 'rug' : 'rugs'}
           {when ? ` · ${when}` : ''}
+          {catalog.updatedAt ? ` · Edited ${relativeDay(catalog.updatedAt)}` : ''}
           {catalog.expiresAt ? ` · ${expired ? 'Expired' : 'Expires'} ${day(catalog.expiresAt)}` : ''}
         </div>
         <div className={'text-[12px] ' + (catalog.views ? 'text-neutral-500' : 'text-neutral-400')}>{opened}</div>
@@ -87,6 +90,13 @@ function Row({ catalog, onDeleted }: { catalog: Catalog; onDeleted: () => void }
       <a href={url} target="_blank" rel="noreferrer" className="text-[13px] text-neutral-500 hover:text-neutral-900">
         Open
       </a>
+      <button onClick={() => setEditing(true)} className="text-[13px] font-semibold text-[#2F4C69] hover:underline">
+        Edit
+      </button>
+      {editing && (
+        <EditLink catalog={catalog} onClose={() => setEditing(false)}
+          onSaved={() => { setEditing(false); onDeleted(); }} />
+      )}
       <button onClick={copy} className="text-[13px] text-neutral-500 hover:text-neutral-900">
         {copied ? 'Copied' : 'Copy link'}
       </button>
