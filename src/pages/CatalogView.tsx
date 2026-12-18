@@ -138,14 +138,22 @@ function Wordmark({ className = '' }: { className?: string }) {
  * button in the corner. The buyer is never told which version of the profile this is.
  */
 function AboutCards({ profile }: { profile: CatalogProfile }) {
-  const both = !!profile.filmUrl;
   return (
     <section aria-label="About Eastern Mills" className="border-t border-[#B8AE9E]/40 px-4 pb-9 pt-7 sm:px-8">
       <p className="text-[10.5px] font-medium uppercase tracking-[0.22em] text-[#8B7355]">Get to know us</p>
-      <div className={`mt-4 grid gap-3 sm:gap-5 ${both ? 'max-w-[820px] grid-cols-2' : 'max-w-[400px] grid-cols-1'}`}>
-        {profile.filmUrl && <FilmCard url={profile.filmUrl} poster={profile.filmPosterUrl} teaser={profile.filmTeaserUrl} />}
-        <ProfileCard profile={profile} />
-      </div>
+      {profile.filmUrl ? (
+        // The film is what we most want watched, so it gets the picture; the profile is a quiet line beside it.
+        <div className="mt-4 flex flex-col gap-6 lg:flex-row lg:items-end lg:gap-10">
+          <div className="w-full max-w-[640px]">
+            <FilmCard url={profile.filmUrl} poster={profile.filmPosterUrl} teaser={profile.filmTeaserUrl} />
+          </div>
+          <ProfileCard profile={profile} quiet />
+        </div>
+      ) : (
+        <div className="mt-4 max-w-[400px]">
+          <ProfileCard profile={profile} />
+        </div>
+      )}
     </section>
   );
 }
@@ -194,7 +202,7 @@ function useDialog(open: boolean) {
  * browsers cannot be relied on to show a PDF inside a page). "Open full screen"
  * hands the file to the device's own viewer for anyone who prefers that.
  */
-function ProfileCard({ profile }: { profile: CatalogProfile }) {
+function ProfileCard({ profile, quiet = false }: { profile: CatalogProfile; quiet?: boolean }) {
   const { url, thumbUrl, pageUrls, pageRatio } = profile;
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -224,13 +232,33 @@ function ProfileCard({ profile }: { profile: CatalogProfile }) {
 
   const icon = `inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-60 ${FOCUS}`;
   const cover = thumbUrl || pageUrls?.[0];
+  const note = pageUrls?.length ? `Who we are and how we make · ${pageUrls.length} pages` : 'Who we are and how we make';
+  const small = `inline-flex min-h-10 items-center gap-2 rounded-sm border border-[#B8AE9E] px-3.5 text-[13px] font-medium text-[#3A3A3A] hover:border-[#7A6F5D] hover:bg-white/60 disabled:opacity-60 ${FOCUS}`;
   return (
     <>
-      <Card onClick={() => setOpen(true)}
-        picture={cover ? <img src={cover} alt="" decoding="async" className={PICTURE} /> : null}
-        badge={<FileText className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />}
-        title="Company profile"
-        note={pageUrls?.length ? `Who we are and how we make · ${pageUrls.length} pages` : 'Who we are and how we make'} />
+      {quiet ? (
+        // Beside the film: no picture, just the name and the two things a buyer does with it.
+        <div className="w-full max-w-[340px] border-t border-[#B8AE9E]/50 pt-5 lg:border-l lg:border-t-0 lg:pb-1 lg:pl-9 lg:pt-0">
+          <div className="flex items-center gap-2.5 text-[#3A3A3A]">
+            <FileText className="h-5 w-5 shrink-0 text-[#8B7355]" aria-hidden="true" />
+            <span className="font-serif text-[19px] leading-tight">Company profile</span>
+          </div>
+          <p className="mt-1.5 text-[13px] text-[#7A6F5D]">{note}</p>
+          <div className="mt-3.5 flex flex-wrap gap-2">
+            <button type="button" onClick={() => setOpen(true)} className={small}>View</button>
+            <button type="button" onClick={download} disabled={busy} className={small}>
+              <Download className={'h-4 w-4' + (busy ? ' animate-pulse' : '')} aria-hidden="true" />
+              {busy ? 'Downloading' : 'Download'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <Card onClick={() => setOpen(true)}
+          picture={cover ? <img src={cover} alt="" decoding="async" className={PICTURE} /> : null}
+          badge={<FileText className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />}
+          title="Company profile"
+          note={note} />
+      )}
 
       <dialog ref={ref} aria-labelledby="profile-title"
         onClose={() => setOpen(false)}
