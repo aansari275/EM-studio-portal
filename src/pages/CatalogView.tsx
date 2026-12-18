@@ -6,6 +6,7 @@ import { PROFILE_DOWNLOAD_NAME, type CatalogProfile } from '../lib/companyProfil
 import { useQuery } from '@tanstack/react-query';
 import { getCatalog, isExpired, recordCatalogView } from '../lib/catalogs';
 import { thumb } from '../lib/img';
+import { pageHeading } from '../lib/catalogHeading';
 
 // The PDF renderer is only fetched for a profile that has no page pictures.
 const PdfPages = lazy(() => import('../components/PdfPages'));
@@ -64,6 +65,8 @@ export function CatalogView() {
     ? new Date(data.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
     : '';
 
+  const heading = pageHeading(data.title, data.buyer);
+
   return (
     <div className="min-h-screen bg-white text-neutral-900">
       {/* The house colours and wordmark, so the page reads as Eastern Mills before anything else. */}
@@ -74,10 +77,8 @@ export function CatalogView() {
         </div>
 
         <header className="px-4 pb-9 pt-10 sm:px-8 sm:pt-12">
-          <p className="text-[10.5px] font-medium uppercase tracking-[0.22em] text-[#8B7355]">
-            {data.buyer ? `A selection for ${data.buyer}` : 'A selection'}
-          </p>
-          <h1 className="mt-2.5 font-serif text-[clamp(28px,4vw,44px)] font-normal leading-[1.08] text-[#3A3A3A]">{data.title}</h1>
+          <p className="text-[10.5px] font-medium uppercase tracking-[0.22em] text-[#8B7355]">{heading.label}</p>
+          <h1 className="mt-2.5 font-serif text-[clamp(28px,4vw,44px)] font-normal leading-[1.08] text-[#3A3A3A]">{heading.title}</h1>
           {when && <p className="mt-2.5 text-[13px] text-[#7A6F5D]">{when}</p>}
         </header>
 
@@ -142,7 +143,7 @@ function AboutCards({ profile }: { profile: CatalogProfile }) {
     <section aria-label="About Eastern Mills" className="border-t border-[#B8AE9E]/40 px-4 pb-9 pt-7 sm:px-8">
       <p className="text-[10.5px] font-medium uppercase tracking-[0.22em] text-[#8B7355]">Get to know us</p>
       <div className={`mt-4 grid gap-3 sm:gap-5 ${both ? 'max-w-[820px] grid-cols-2' : 'max-w-[400px] grid-cols-1'}`}>
-        {profile.filmUrl && <FilmCard url={profile.filmUrl} poster={profile.filmPosterUrl} />}
+        {profile.filmUrl && <FilmCard url={profile.filmUrl} poster={profile.filmPosterUrl} teaser={profile.filmTeaserUrl} />}
         <ProfileCard profile={profile} />
       </div>
     </section>
@@ -296,14 +297,29 @@ function PagePictures({ urls, ratio }: { urls: string[]; ratio?: number }) {
  * the page while the sheet is open, so closing it stops the sound, and the
  * film itself is not downloaded until the buyer asks to watch.
  */
-function FilmCard({ url, poster }: { url: string; poster?: string }) {
+function FilmCard({ url, poster, teaser }: { url: string; poster?: string; teaser?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useDialog(open);
+  // Someone who has asked their device for less motion gets the still picture.
+  const [still] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const preview = useRef<HTMLVideoElement>(null);
+
+  // The moving preview stops while the film itself is playing over it.
+  useEffect(() => {
+    const v = preview.current;
+    if (!v) return;
+    if (open) v.pause();
+    else v.play().catch(() => {});
+  }, [open]);
 
   return (
     <>
       <Card onClick={() => setOpen(true)}
-        picture={poster
+        picture={teaser && !still
+          // a few silent seconds on a loop, so the card moves; muted and inline, so phones allow it
+          ? <video ref={preview} src={teaser} poster={poster} autoPlay muted loop playsInline preload="auto"
+              tabIndex={-1} aria-hidden="true" className={`${PICTURE} pointer-events-none`} />
+          : poster
           ? <img src={poster} alt="" decoding="async" className={PICTURE} />
           // no stored picture: the browser shows a frame from two seconds in, fetching only the start of the file
           : <video src={`${url}#t=2`} preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" className={`${PICTURE} pointer-events-none`} />}

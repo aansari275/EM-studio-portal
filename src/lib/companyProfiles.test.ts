@@ -38,6 +38,13 @@ describe('the card pictures on a link', () => {
       film: { url: 'https://x/f.mp4', fileName: 'f.mp4', size: 9, posterUrl: 'https://x/f-poster.jpg' } });
     expect(link).toEqual({ key: 'programs', url: 'https://x/p.pdf', thumbUrl: 'https://x/p-cover.jpg', filmUrl: 'https://x/f.mp4', filmPosterUrl: 'https://x/f-poster.jpg' });
   });
+  it('include the moving preview of the film when one was stored, and only with a film', () => {
+    const link = forLink({ key: 'programs', url: 'https://x/p.pdf', fileName: 'p.pdf', size: 5,
+      film: { url: 'https://x/f.mp4', fileName: 'f.mp4', size: 9, teaserUrl: 'https://x/f-teaser.mp4' } });
+    expect(link).toEqual({ key: 'programs', url: 'https://x/p.pdf', filmUrl: 'https://x/f.mp4', filmTeaserUrl: 'https://x/f-teaser.mp4' });
+    expect(parseCatalogProfile(link)).toEqual(link);
+    expect(parseCatalogProfile({ key: 'programs', url: 'https://x/p.pdf', filmTeaserUrl: 'https://x/f-teaser.mp4' })).toEqual({ key: 'programs', url: 'https://x/p.pdf' });
+  });
   it('are left out when they were never made', () => {
     const link = forLink({ key: 'programs', url: 'https://x/p.pdf', fileName: 'p.pdf', size: 5, film: { url: 'https://x/f.mp4', fileName: 'f.mp4', size: 9 } });
     expect(link).toEqual({ key: 'programs', url: 'https://x/p.pdf', filmUrl: 'https://x/f.mp4' });

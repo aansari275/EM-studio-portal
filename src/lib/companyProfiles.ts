@@ -42,6 +42,12 @@ export interface ProfileFilm {
   updatedAt?: string;
   /** Small picture of a frame near the start, shown on the buyer page's card. Made at upload. */
   posterUrl?: string;
+  /**
+   * A few silent seconds of the film, small enough to play on the card itself
+   * so the card moves. Not made by the upload: it is cut and stored by hand
+   * (see CLAUDE.md), and the card shows the still picture when there is none.
+   */
+  teaserUrl?: string;
 }
 
 /** What a link carries. No label: the buyer must not see the segment. */
@@ -53,6 +59,8 @@ export interface CatalogProfile {
   /** Small pictures for the two cards on the buyer page, when they were made. */
   thumbUrl?: string;
   filmPosterUrl?: string;
+  /** The silent moving preview for the film card, when one was stored. */
+  filmTeaserUrl?: string;
   /** The pages as pictures, when they were made. Without them the preview draws the PDF itself. */
   pageUrls?: string[];
   pageRatio?: number;
@@ -83,12 +91,13 @@ export const isProfileKey = (v: unknown): v is ProfileKey =>
 
 /** Reads a stored link profile, dropping anything malformed. */
 export function parseCatalogProfile(v: unknown): CatalogProfile | undefined {
-  const p = v as { key?: unknown; url?: unknown; filmUrl?: unknown; thumbUrl?: unknown; filmPosterUrl?: unknown; pageUrls?: unknown; pageRatio?: unknown } | null | undefined;
+  const p = v as { key?: unknown; url?: unknown; filmUrl?: unknown; thumbUrl?: unknown; filmPosterUrl?: unknown; filmTeaserUrl?: unknown; pageUrls?: unknown; pageRatio?: unknown } | null | undefined;
   if (!p || !isProfileKey(p.key) || typeof p.url !== 'string' || !/^https:\/\//.test(p.url)) return undefined;
   const out: CatalogProfile = { key: p.key, url: p.url };
   if (typeof p.filmUrl === 'string' && /^https:\/\//.test(p.filmUrl)) out.filmUrl = p.filmUrl;
   if (typeof p.thumbUrl === 'string' && /^https:\/\//.test(p.thumbUrl)) out.thumbUrl = p.thumbUrl;
   if (out.filmUrl && typeof p.filmPosterUrl === 'string' && /^https:\/\//.test(p.filmPosterUrl)) out.filmPosterUrl = p.filmPosterUrl;
+  if (out.filmUrl && isHttps(p.filmTeaserUrl)) out.filmTeaserUrl = p.filmTeaserUrl;
   const pages = readPages(p.pageUrls);
   if (pages) {
     out.pageUrls = pages;
@@ -146,6 +155,7 @@ export async function getCompanyProfiles(): Promise<CompanyProfiles> {
         updatedAt: (f.updatedAt as { toDate?: () => Date })?.toDate?.().toISOString(),
       };
       if (typeof f.posterUrl === 'string' && f.posterUrl) out[key]!.film!.posterUrl = f.posterUrl;
+      if (typeof f.teaserUrl === 'string' && f.teaserUrl) out[key]!.film!.teaserUrl = f.teaserUrl;
     }
   }
   return out;
@@ -229,7 +239,8 @@ export async function uploadCompanyFilm(key: ProfileKey, file: File, by?: string
   const posterUrl = await cardPicture('poster', file, path);
   await setDoc(REF(), {
     profiles: {
-      [key]: { film: { url, path, posterUrl, fileName: file.name, size: file.size, updatedAt: serverTimestamp(), updatedBy: by || null } },
+      // teaserUrl: null, because a teaser cut from the film being replaced would show the wrong film
+      [key]: { film: { url, path, posterUrl, teaserUrl: null, fileName: file.name, size: file.size, updatedAt: serverTimestamp(), updatedBy: by || null } },
     },
   }, { merge: true });
 }
@@ -246,6 +257,7 @@ export function forLink(p: CompanyProfile | undefined): CatalogProfile | null {
   if (p.film?.url) {
     out.filmUrl = p.film.url;
     if (p.film.posterUrl) out.filmPosterUrl = p.film.posterUrl;
+    if (p.film.teaserUrl) out.filmTeaserUrl = p.film.teaserUrl;
   }
   return out;
 }
