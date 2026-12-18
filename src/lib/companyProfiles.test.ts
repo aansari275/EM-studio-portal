@@ -32,6 +32,24 @@ describe('the film on a link', () => {
   });
 });
 
+describe('the card pictures on a link', () => {
+  it('ride with the profile when they exist', () => {
+    const link = forLink({ key: 'programs', url: 'https://x/p.pdf', fileName: 'p.pdf', size: 5, thumbUrl: 'https://x/p-cover.jpg',
+      film: { url: 'https://x/f.mp4', fileName: 'f.mp4', size: 9, posterUrl: 'https://x/f-poster.jpg' } });
+    expect(link).toEqual({ key: 'programs', url: 'https://x/p.pdf', thumbUrl: 'https://x/p-cover.jpg', filmUrl: 'https://x/f.mp4', filmPosterUrl: 'https://x/f-poster.jpg' });
+  });
+  it('are left out when they were never made', () => {
+    const link = forLink({ key: 'programs', url: 'https://x/p.pdf', fileName: 'p.pdf', size: 5, film: { url: 'https://x/f.mp4', fileName: 'f.mp4', size: 9 } });
+    expect(link).toEqual({ key: 'programs', url: 'https://x/p.pdf', filmUrl: 'https://x/f.mp4' });
+  });
+  it('are read back only as https addresses, and a film picture needs a film', () => {
+    expect(parseCatalogProfile({ key: 'programs', url: 'https://x/p.pdf', thumbUrl: 'https://x/c.jpg', filmUrl: 'https://x/f.mp4', filmPosterUrl: 'https://x/s.jpg' }))
+      .toEqual({ key: 'programs', url: 'https://x/p.pdf', thumbUrl: 'https://x/c.jpg', filmUrl: 'https://x/f.mp4', filmPosterUrl: 'https://x/s.jpg' });
+    expect(parseCatalogProfile({ key: 'programs', url: 'https://x/p.pdf', thumbUrl: 'javascript:alert(1)', filmPosterUrl: 'https://x/s.jpg' }))
+      .toEqual({ key: 'programs', url: 'https://x/p.pdf' });
+  });
+});
+
 describe('profileFileProblem', () => {
   const mb = 1024 * 1024;
   it('accepts a PDF by type or by name', () => {

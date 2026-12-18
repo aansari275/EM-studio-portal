@@ -25,6 +25,12 @@ export interface CompanyProfile {
   fileName: string;
   size: number;
   updatedAt?: string;
+  /** Small picture of page 1, shown on the buyer page's card. Made at upload. */
+  thumbUrl?: string;
+  /** Every page as a picture, in order, so the buyer's preview opens at once. Made at upload. */
+  pageUrls?: string[];
+  /** Width over height of a page, so the preview can hold the space before a picture arrives. */
+  pageRatio?: number;
   /** The short film that goes with this profile, if one was uploaded. */
   film?: ProfileFilm;
 }
@@ -34,6 +40,8 @@ export interface ProfileFilm {
   fileName: string;
   size: number;
   updatedAt?: string;
+  /** Small picture of a frame near the start, shown on the buyer page's card. Made at upload. */
+  posterUrl?: string;
 }
 
 /** What a link carries. No label: the buyer must not see the segment. */
@@ -42,7 +50,22 @@ export interface CatalogProfile {
   url: string;
   /** Address of the film, when the profile had one at the time the link was made. */
   filmUrl?: string;
+  /** Small pictures for the two cards on the buyer page, when they were made. */
+  thumbUrl?: string;
+  filmPosterUrl?: string;
+  /** The pages as pictures, when they were made. Without them the preview draws the PDF itself. */
+  pageUrls?: string[];
+  pageRatio?: number;
 }
+
+const isHttps = (v: unknown): v is string => typeof v === 'string' && /^https:\/\//.test(v);
+/** Page pictures as stored: https addresses only, and never an absurd number of them. */
+function readPages(v: unknown): string[] | undefined {
+  if (!Array.isArray(v) || !v.length || v.length > 80 || !v.every(isHttps)) return undefined;
+  return v as string[];
+}
+const readRatio = (v: unknown): number | undefined =>
+  typeof v === 'number' && v > 0.2 && v < 5 ? v : undefined;
 
 export type CompanyProfiles = Partial<Record<ProfileKey, CompanyProfile>>;
 
@@ -60,10 +83,18 @@ export const isProfileKey = (v: unknown): v is ProfileKey =>
 
 /** Reads a stored link profile, dropping anything malformed. */
 export function parseCatalogProfile(v: unknown): CatalogProfile | undefined {
-  const p = v as { key?: unknown; url?: unknown; filmUrl?: unknown } | null | undefined;
+  const p = v as { key?: unknown; url?: unknown; filmUrl?: unknown; thumbUrl?: unknown; filmPosterUrl?: unknown; pageUrls?: unknown; pageRatio?: unknown } | null | undefined;
   if (!p || !isProfileKey(p.key) || typeof p.url !== 'string' || !/^https:\/\//.test(p.url)) return undefined;
   const out: CatalogProfile = { key: p.key, url: p.url };
   if (typeof p.filmUrl === 'string' && /^https:\/\//.test(p.filmUrl)) out.filmUrl = p.filmUrl;
+  if (typeof p.thumbUrl === 'string' && /^https:\/\//.test(p.thumbUrl)) out.thumbUrl = p.thumbUrl;
+  if (out.filmUrl && typeof p.filmPosterUrl === 'string' && /^https:\/\//.test(p.filmPosterUrl)) out.filmPosterUrl = p.filmPosterUrl;
+  const pages = readPages(p.pageUrls);
+  if (pages) {
+    out.pageUrls = pages;
+    const ratio = readRatio(p.pageRatio);
+    if (ratio) out.pageRatio = ratio;
+  }
   return out;
 }
 
@@ -99,6 +130,13 @@ export async function getCompanyProfiles(): Promise<CompanyProfiles> {
       size: typeof p.size === 'number' ? p.size : 0,
       updatedAt: (p.updatedAt as { toDate?: () => Date })?.toDate?.().toISOString(),
     };
+    if (typeof p.thumbUrl === 'string' && p.thumbUrl) out[key]!.thumbUrl = p.thumbUrl;
+    const pages = readPages(p.pageUrls);
+    if (pages) {
+      out[key]!.pageUrls = pages;
+      const ratio = readRatio(p.pageRatio);
+      if (ratio) out[key]!.pageRatio = ratio;
+    }
     const f = p.film as Record<string, unknown> | undefined;
     if (f && typeof f.url === 'string' && f.url) {
       out[key]!.film = {
@@ -107,9 +145,53 @@ export async function getCompanyProfiles(): Promise<CompanyProfiles> {
         size: typeof f.size === 'number' ? f.size : 0,
         updatedAt: (f.updatedAt as { toDate?: () => Date })?.toDate?.().toISOString(),
       };
+      if (typeof f.posterUrl === 'string' && f.posterUrl) out[key]!.film!.posterUrl = f.posterUrl;
     }
   }
   return out;
+}
+
+/**
+ * Makes the card picture for a file just uploaded and stores it beside it.
+ * A picture is a nicety: if it cannot be made, the upload still stands and the
+ * buyer page shows a plain card. Returns null then, which also clears the
+ * picture of the file being replaced.
+ */
+async function cardPicture(kind: 'cover' | 'poster', file: File, path: string): Promise<string | null> {
+  try {
+    const t = await import('./profileThumbs');
+    const blob = kind === 'cover' ? await t.pdfCoverBlob(file) : await t.filmPosterBlob(file);
+    if (!blob) return null;
+    const r = ref(storage, path.replace(/\.(pdf|mp4)$/, `-${kind}.jpg`));
+    await uploadBytes(r, blob, { contentType: 'image/jpeg' });
+    return await getDownloadURL(r);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every page of the PDF as a picture, stored beside it. The buyer's preview
+ * shows these straight away, so nothing has to be downloaded and drawn first.
+ * All or nothing: a preview with pages missing would be worse than the slower
+ * one, so any failure returns null and the preview draws the PDF itself.
+ */
+async function pagePictures(file: File, path: string): Promise<{ urls: string[]; ratio: number } | null> {
+  try {
+    const t = await import('./profileThumbs');
+    const { blobs, ratio } = await t.pdfPageBlobs(file);
+    if (!blobs.length) return null;
+    const base = path.replace(/\.pdf$/, '');
+    const urls: string[] = [];
+    for (let i = 0; i < blobs.length; i++) {
+      const r = ref(storage, `${base}-p${String(i + 1).padStart(2, '0')}.jpg`);
+      await uploadBytes(r, blobs[i], { contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000, immutable' });
+      urls.push(await getDownloadURL(r));
+    }
+    return { urls, ratio };
+  } catch {
+    return null;
+  }
 }
 
 /** Upload (or replace) one version. The old file stays in Storage for links already sent. */
@@ -120,9 +202,14 @@ export async function uploadCompanyProfile(key: ProfileKey, file: File, by?: str
   const r = ref(storage, path);
   await uploadBytes(r, file, { contentType: 'application/pdf' });
   const url = await getDownloadURL(r);
+  const thumbUrl = await cardPicture('cover', file, path);
+  const pages = await pagePictures(file, path);
   await setDoc(REF(), {
     profiles: {
-      [key]: { url, path, fileName: file.name, size: file.size, updatedAt: serverTimestamp(), updatedBy: by || null },
+      [key]: {
+        url, path, thumbUrl, pageUrls: pages?.urls ?? null, pageRatio: pages?.ratio ?? null,
+        fileName: file.name, size: file.size, updatedAt: serverTimestamp(), updatedBy: by || null,
+      },
     },
   }, { merge: true });
 }
@@ -139,9 +226,10 @@ export async function uploadCompanyFilm(key: ProfileKey, file: File, by?: string
   const r = ref(storage, path);
   await uploadBytes(r, file, { contentType: 'video/mp4' });
   const url = await getDownloadURL(r);
+  const posterUrl = await cardPicture('poster', file, path);
   await setDoc(REF(), {
     profiles: {
-      [key]: { film: { url, path, fileName: file.name, size: file.size, updatedAt: serverTimestamp(), updatedBy: by || null } },
+      [key]: { film: { url, path, posterUrl, fileName: file.name, size: file.size, updatedAt: serverTimestamp(), updatedBy: by || null } },
     },
   }, { merge: true });
 }
@@ -150,6 +238,14 @@ export async function uploadCompanyFilm(key: ProfileKey, file: File, by?: string
 export function forLink(p: CompanyProfile | undefined): CatalogProfile | null {
   if (!p) return null;
   const out: CatalogProfile = { key: p.key, url: p.url };
-  if (p.film?.url) out.filmUrl = p.film.url;
+  if (p.thumbUrl) out.thumbUrl = p.thumbUrl;
+  if (p.pageUrls?.length) {
+    out.pageUrls = p.pageUrls;
+    if (p.pageRatio) out.pageRatio = p.pageRatio;
+  }
+  if (p.film?.url) {
+    out.filmUrl = p.film.url;
+    if (p.film.posterUrl) out.filmPosterUrl = p.film.posterUrl;
+  }
   return out;
 }

@@ -2,13 +2,16 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Download, FileText, Maximize2, Play, X } from 'lucide-react';
 import { saveBlob } from '../lib/download';
-import { PROFILE_DOWNLOAD_NAME } from '../lib/companyProfiles';
+import { PROFILE_DOWNLOAD_NAME, type CatalogProfile } from '../lib/companyProfiles';
 import { useQuery } from '@tanstack/react-query';
 import { getCatalog, isExpired, recordCatalogView } from '../lib/catalogs';
 import { thumb } from '../lib/img';
 
-// The PDF renderer is only fetched when a buyer opens the preview.
+// The PDF renderer is only fetched for a profile that has no page pictures.
 const PdfPages = lazy(() => import('../components/PdfPages'));
+
+const WORDMARK = '/brand/em-wordmark.png';
+const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69]';
 
 /**
  * The page a buyer opens. Public, no sign-in.
@@ -38,8 +41,8 @@ export function CatalogView() {
   if (isError || !data) {
     return (
       <Centered>
-        <p className="font-serif text-2xl text-neutral-900">Eastern Mills</p>
-        <p className="mt-2 text-sm text-neutral-500">
+        <Wordmark className="mx-auto h-7" />
+        <p className="mt-4 text-sm text-neutral-500">
           This selection is no longer available. Please ask for a fresh link.
         </p>
       </Centered>
@@ -49,8 +52,8 @@ export function CatalogView() {
   if (expired) {
     return (
       <Centered>
-        <p className="font-serif text-2xl text-neutral-900">Eastern Mills</p>
-        <p className="mt-2 text-sm text-neutral-500">
+        <Wordmark className="mx-auto h-7" />
+        <p className="mt-4 text-sm text-neutral-500">
           This link has expired. Please ask Eastern Mills for a fresh one.
         </p>
       </Centered>
@@ -63,21 +66,23 @@ export function CatalogView() {
 
   return (
     <div className="min-h-screen bg-white text-neutral-900">
-      <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-5 border-b border-neutral-100 px-4 pb-9 pt-14 sm:px-8">
-        <div>
-          <h1 className="font-serif text-[clamp(24px,3vw,32px)] font-normal">{data.title}</h1>
-          <p className="mt-1.5 text-[13.5px] text-neutral-500">
-            {data.buyer ? `Selection for ${data.buyer}` : 'Selection'}
-            {when ? ` · ${when}` : ''}
-          </p>
+      {/* The house colours and wordmark, so the page reads as Eastern Mills before anything else. */}
+      <div className="bg-[#F5F3ED]">
+        <div className="flex items-center justify-between gap-4 border-b border-[#B8AE9E]/40 px-4 py-5 sm:px-8">
+          <Wordmark className="h-6 sm:h-7" />
+          <span className="text-[10.5px] font-medium uppercase tracking-[0.22em] text-[#8B7355]">Bhadohi, India · Since 1947</span>
         </div>
-        {data.profile && (
-          <div className="flex flex-wrap items-center gap-2">
-            {data.profile.filmUrl && <FilmLink url={data.profile.filmUrl} />}
-            <ProfileLinks url={data.profile.url} />
-          </div>
-        )}
-      </header>
+
+        <header className="px-4 pb-9 pt-10 sm:px-8 sm:pt-12">
+          <p className="text-[10.5px] font-medium uppercase tracking-[0.22em] text-[#8B7355]">
+            {data.buyer ? `A selection for ${data.buyer}` : 'A selection'}
+          </p>
+          <h1 className="mt-2.5 font-serif text-[clamp(28px,4vw,44px)] font-normal leading-[1.08] text-[#3A3A3A]">{data.title}</h1>
+          {when && <p className="mt-2.5 text-[13px] text-[#7A6F5D]">{when}</p>}
+        </header>
+
+        {data.profile && <AboutCards profile={data.profile} />}
+      </div>
 
       <div className="grid grid-cols-[repeat(auto-fill,minmax(205px,1fr))] gap-x-6 gap-y-9 p-4 sm:p-8">
         {data.items.map((it, i) => (
@@ -108,37 +113,99 @@ export function CatalogView() {
         ))}
       </div>
 
-      <footer className="flex flex-wrap justify-between gap-3 border-t border-neutral-100 px-8 pb-9 pt-7 text-[12.5px] text-neutral-400">
-        <span>Eastern Mills Pvt. Ltd. · Bhadohi, India</span>
-        <a href="mailto:abdulansari@easternmills.com" className="hover:text-neutral-700">
-          abdulansari@easternmills.com
-        </a>
+      <footer className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 border-t border-[#B8AE9E]/40 bg-[#F5F3ED] px-4 py-8 text-[12.5px] text-[#7A6F5D] sm:px-8">
+        <div>
+          <Wordmark className="h-5" />
+          <p className="mt-2.5">Eastern Mills Pvt. Ltd. · Bhadohi, India</p>
+        </div>
+        <div className="flex flex-col gap-1 sm:items-end">
+          <a href="https://www.easternmills.com" target="_blank" rel="noreferrer" className="hover:text-[#3A3A3A]">www.easternmills.com</a>
+          <a href="mailto:abdulansari@easternmills.com" className="hover:text-[#3A3A3A]">abdulansari@easternmills.com</a>
+        </div>
       </footer>
     </div>
   );
 }
 
-/**
- * The company profile sent with the link. One button: it opens the PDF as a
- * preview over the page, with a download icon in the corner for a buyer who
- * wants to keep it. The buyer is never told which version of the profile this is.
- *
- * A native <dialog> gives the focus trap, Escape to close and the backdrop for
- * free. The pages are drawn by PdfPages, not an iframe, because phone browsers
- * cannot be relied on to show a PDF inside a page. "Open full screen" still
- * hands the file to the device's own viewer for anyone who prefers that.
- */
-function ProfileLinks({ url }: { url: string }) {
-  const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDialogElement>(null);
+function Wordmark({ className = '' }: { className?: string }) {
+  return <img src={WORDMARK} alt="Eastern Mills" width={720} height={143} className={`block w-auto ${className}`} />;
+}
 
+/**
+ * The film and the company profile, shown as two picture cards above the rugs.
+ * A picture with a play button is far more likely to be opened than a small
+ * button in the corner. The buyer is never told which version of the profile this is.
+ */
+function AboutCards({ profile }: { profile: CatalogProfile }) {
+  const both = !!profile.filmUrl;
+  return (
+    <section aria-label="About Eastern Mills" className="border-t border-[#B8AE9E]/40 px-4 pb-9 pt-7 sm:px-8">
+      <p className="text-[10.5px] font-medium uppercase tracking-[0.22em] text-[#8B7355]">Get to know us</p>
+      <div className={`mt-4 grid gap-3 sm:gap-5 ${both ? 'max-w-[820px] grid-cols-2' : 'max-w-[400px] grid-cols-1'}`}>
+        {profile.filmUrl && <FilmCard url={profile.filmUrl} poster={profile.filmPosterUrl} />}
+        <ProfileCard profile={profile} />
+      </div>
+    </section>
+  );
+}
+
+/** The shared look of a card: a 16 by 9 picture, a round badge in the middle, two lines of text under it. */
+function Card({ onClick, picture, badge, title, note }: {
+  onClick: () => void; picture: React.ReactNode; badge: React.ReactNode; title: string; note: string;
+}) {
+  return (
+    <button type="button" onClick={onClick} className={`group block w-full rounded-sm text-left ${FOCUS}`}>
+      <div className="relative aspect-video overflow-hidden rounded-sm bg-[#3A3A3A] shadow-[0_1px_2px_rgba(0,0,0,0.08),0_8px_24px_-12px_rgba(0,0,0,0.25)]">
+        {picture}
+        <span className="absolute inset-0 flex items-center justify-center bg-black/10 transition-colors group-hover:bg-black/25">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-[#3A3A3A] shadow-md transition-transform group-hover:scale-110 sm:h-14 sm:w-14">
+            {badge}
+          </span>
+        </span>
+      </div>
+      <div className="mt-3 font-serif text-[17px] leading-tight text-[#3A3A3A] sm:text-[19px]">{title}</div>
+      <div className="mt-1 text-[12px] text-[#7A6F5D] sm:text-[13px]">{note}</div>
+    </button>
+  );
+}
+
+const PICTURE = 'h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none';
+
+function useDialog(open: boolean) {
+  const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) d.showModal();
     if (!open && d.open) d.close();
   }, [open]);
+  return ref;
+}
+
+/**
+ * The company profile. The card opens it as a preview over the page, with a
+ * download icon in the corner for a buyer who wants to keep it.
+ *
+ * A native <dialog> gives the focus trap, Escape to close and the backdrop for
+ * free. When the profile was uploaded with page pictures the preview is just
+ * those pictures, so the first page is there the moment the sheet opens. An
+ * older profile without them is drawn by PdfPages (not an iframe: phone
+ * browsers cannot be relied on to show a PDF inside a page). "Open full screen"
+ * hands the file to the device's own viewer for anyone who prefers that.
+ */
+function ProfileCard({ profile }: { profile: CatalogProfile }) {
+  const { url, thumbUrl, pageUrls, pageRatio } = profile;
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const ref = useDialog(open);
+
+  // Fetch the first page quietly once the rugs have had their turn, so a click shows it at once.
+  useEffect(() => {
+    const first = pageUrls?.[0];
+    if (!first) return;
+    const t = window.setTimeout(() => { new Image().src = first; }, 1500);
+    return () => window.clearTimeout(t);
+  }, [pageUrls]);
 
   async function download() {
     setBusy(true);
@@ -154,14 +221,15 @@ function ProfileLinks({ url }: { url: string }) {
     }
   }
 
-  const icon = 'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69]';
+  const icon = `inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-60 ${FOCUS}`;
+  const cover = thumbUrl || pageUrls?.[0];
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}
-        className="inline-flex min-h-10 items-center gap-2 rounded-sm border border-[#2F4C69] bg-[#2F4C69] px-4 text-[13px] font-semibold text-white hover:bg-[#243b52] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69]">
-        <FileText className="h-4 w-4" aria-hidden="true" />
-        Company profile
-      </button>
+      <Card onClick={() => setOpen(true)}
+        picture={cover ? <img src={cover} alt="" decoding="async" className={PICTURE} /> : null}
+        badge={<FileText className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />}
+        title="Company profile"
+        note={pageUrls?.length ? `Who we are and how we make · ${pageUrls.length} pages` : 'Who we are and how we make'} />
 
       <dialog ref={ref} aria-labelledby="profile-title"
         onClose={() => setOpen(false)}
@@ -186,9 +254,13 @@ function ProfileLinks({ url }: { url: string }) {
               </button>
             </div>
             <div className="min-h-0 flex-1">
-              <Suspense fallback={<p role="status" className="py-16 text-center text-sm text-neutral-500">Loading the preview…</p>}>
-                <PdfPages key={url} url={url} />
-              </Suspense>
+              {pageUrls?.length ? (
+                <PagePictures urls={pageUrls} ratio={pageRatio} />
+              ) : (
+                <Suspense fallback={<p role="status" className="py-16 text-center text-sm text-neutral-500">Loading the preview…</p>}>
+                  <PdfPages key={url} url={url} />
+                </Suspense>
+              )}
             </div>
           </div>
         )}
@@ -198,29 +270,46 @@ function ProfileLinks({ url }: { url: string }) {
 }
 
 /**
- * The short film that goes with the company profile. Same idea as the PDF: one
- * button, and it plays over the page. The player is only on the page while the
- * sheet is open, so closing it stops the sound, and nothing is downloaded until
- * the buyer asks to watch.
+ * The pages as plain pictures, one under the other. Each one holds its space
+ * from the start (the page shape is known), so nothing jumps as they arrive,
+ * and nothing is ever stretched. The first two load at once, the rest as the
+ * buyer scrolls to them.
  */
-function FilmLink({ url }: { url: string }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDialogElement>(null);
+function PagePictures({ urls, ratio }: { urls: string[]; ratio?: number }) {
+  return (
+    <div className="h-full overflow-y-auto overscroll-contain bg-neutral-200 px-2 py-3 sm:px-6 sm:py-6">
+      <div className="mx-auto flex max-w-[1400px] flex-col gap-2 sm:gap-4">
+        {urls.map((u, i) => (
+          <img key={u} src={u} alt={`Page ${i + 1} of ${urls.length}`}
+            loading={i < 2 ? 'eager' : 'lazy'} fetchPriority={i === 0 ? 'high' : 'auto'} decoding="async"
+            style={{ aspectRatio: ratio || 16 / 9 }}
+            className="block h-auto w-full bg-white shadow-sm" />
+        ))}
+      </div>
+    </div>
+  );
+}
 
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
-  }, [open]);
+/**
+ * The short film that goes with the company profile. The card shows a frame
+ * from it with a play button; it plays over the page. The player is only on
+ * the page while the sheet is open, so closing it stops the sound, and the
+ * film itself is not downloaded until the buyer asks to watch.
+ */
+function FilmCard({ url, poster }: { url: string; poster?: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useDialog(open);
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}
-        className="inline-flex min-h-10 items-center gap-2 rounded-sm border border-neutral-300 px-4 text-[13px] font-semibold text-neutral-900 hover:border-neutral-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69]">
-        <Play className="h-4 w-4" aria-hidden="true" />
-        Watch the film
-      </button>
+      <Card onClick={() => setOpen(true)}
+        picture={poster
+          ? <img src={poster} alt="" decoding="async" className={PICTURE} />
+          // no stored picture: the browser shows a frame from two seconds in, fetching only the start of the file
+          : <video src={`${url}#t=2`} preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" className={`${PICTURE} pointer-events-none`} />}
+        badge={<Play className="ml-0.5 h-5 w-5 fill-current sm:h-6 sm:w-6" aria-hidden="true" />}
+        title="Watch our film"
+        note="A short film from our mill" />
 
       <dialog ref={ref} aria-label="Eastern Mills film"
         onClose={() => setOpen(false)}
@@ -233,7 +322,7 @@ function FilmLink({ url }: { url: string }) {
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
             {/* The frame keeps the film's own 16 by 9 shape at any width, so it is never stretched. */}
-            <video src={url} controls autoPlay playsInline preload="metadata"
+            <video src={url} poster={poster} controls autoPlay playsInline preload="metadata"
               className="block aspect-video max-h-[82dvh] w-full bg-black object-contain" />
           </div>
         )}
@@ -244,7 +333,7 @@ function FilmLink({ url }: { url: string }) {
 
 function Centered({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-white px-6 text-center">
+    <div className="flex min-h-screen items-center justify-center bg-[#F5F3ED] px-6 text-center">
       <div>{children}</div>
     </div>
   );
