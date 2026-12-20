@@ -30,3 +30,8 @@ dist-ssr
 
 # Netlify
 .netlify
+
+# Firebase functions build
+firebase-functions/lib
+firebase-functions/node_modules
+.firebase

@@ -1,0 +1,39 @@
+{
+  "hosting": {
+    "site": "easternmills-studio",
+    "public": "dist",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      { "source": "/api/search", "function": { "functionId": "studioSearch", "region": "us-central1" } },
+      { "source": "/api/room-setting", "function": { "functionId": "studioRoomSetting", "region": "us-central1" } },
+      { "source": "/mcp", "function": { "functionId": "studioMcp", "region": "us-central1" } },
+      { "source": "**", "destination": "/index.html" }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          { "key": "X-Frame-Options", "value": "DENY" },
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+        ]
+      },
+      {
+        "source": "/assets/**",
+        "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+      },
+      {
+        "source": "/index.html",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+      }
+    ]
+  },
+  "functions": [
+    {
+      "source": "firebase-functions",
+      "codebase": "em-studio",
+      "runtime": "nodejs22",
+      "ignore": ["node_modules", "src", "*.local"]
+    }
+  ]
+}

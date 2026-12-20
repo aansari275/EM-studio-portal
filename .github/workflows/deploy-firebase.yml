@@ -1,0 +1,63 @@
+name: Deploy to Firebase (live)
+
+# Puts EM Studio live on Firebase (project easternmillscom, site easternmills-studio) from GitHub, so no computer
+# is needed (owner, 20 Dec 2026: "always rmr that we gotta be mac free and everything in the cloud"). Moved off
+# Netlify on 20 Dec 2026 after Netlify paused the account. The repo's deploy rule (owner, 27 Nov 2026) is that
+# finished, tested work on main goes live, so this runs on every push to main, and by hand from the Actions tab.
+#
+# Sign-in is keyless: GitHub's own token is swapped for the deploy service account em-studio-deploy through the
+# workload identity provider below. No key file exists anywhere. The provider, the service account, the Hosting site,
+# the runtime account em-studio-fn and the two secrets are made once by the owner in Google Cloud Shell
+# (docs/firebase-move/setup-cloud.sh).
+#
+# Optional repository variable: VITE_KAPETTO_API_KEY (the web API key of Firebase project kapetto-daa5e). Without it
+# the Kapetto pages cannot read their data; everything else works.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-firebase
+  cancel-in-progress: false
+
+env:
+  WIF: projects/249673281284/locations/global/workloadIdentityPools/github/providers/em-websites
+  DEPLOY_SA: em-studio-deploy@easternmillscom.iam.gserviceaccount.com
+
+jobs:
+  deploy:
+    name: Test, build and deploy
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: Build the site
+        run: npm run build
+        env:
+          # Public web config of project easternmillscom (it ships in every page anyway).
+          VITE_FIREBASE_API_KEY: AIzaSyBSnzCBh-nhQs2nNuPpV_xpRp29FyUyHuc
+          VITE_FIREBASE_MESSAGING_SENDER_ID: '249673281284'
+          VITE_FIREBASE_APP_ID: '1:249673281284:web:2ca71b5a1d41936d0d2a51'
+          VITE_KAPETTO_API_KEY: ${{ vars.VITE_KAPETTO_API_KEY }}
+      - name: Build the functions
+        working-directory: firebase-functions
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF }}
+          service_account: ${{ env.DEPLOY_SA }}
+      - name: Deploy (live)
+        run: npx --yes firebase-tools@13 deploy --only hosting:easternmills-studio,functions:em-studio --project easternmillscom --force --non-interactive
