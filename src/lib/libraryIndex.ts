@@ -5,7 +5,7 @@ import { gunzipSync, strFromU8 } from 'fflate';
 import { db, mapShowroomData, type ShowroomProduct } from './firebase';
 import { mapEm } from './library';
 import {
-  archiveRow, compareEntries, dedupeRows, showroomRow, toEntry, type Entry, type IndexRow,
+  archiveRow, compareDefault, dedupeRows, showroomRow, toEntry, type Entry, type IndexRow,
 } from './libraryFacets';
 
 /**
@@ -19,7 +19,7 @@ import {
  */
 export interface LibraryIndex {
   builtAt: string;
-  /** Deduped, sorted newest season first. */
+  /** Deduped, in the library's default order (latest added first). */
   entries: Entry[];
   /** Every tag in use (index plus config/tags), for chips and autocomplete. */
   tags: string[];
@@ -83,7 +83,7 @@ export async function loadLibraryIndex(): Promise<LibraryIndex> {
   const [delta, extraTags] = await Promise.all([changedSince(String(m.builtAt)), getTagList()]);
   for (const r of delta.rows) byId.set(r.i, r);
   for (const id of delta.gone) byId.delete(id);
-  const entries = dedupeRows([...byId.values()]).map(toEntry).sort(compareEntries);
+  const entries = dedupeRows([...byId.values()]).map(toEntry).sort(compareDefault);
   const tags = new Set<string>([...(Array.isArray(m.tags) ? m.tags : []), ...extraTags]);
   for (const e of entries) e.tags.forEach((t) => tags.add(t));
   return { builtAt: String(m.builtAt), entries, tags: [...tags].sort((a, b) => a.localeCompare(b)) };
@@ -147,5 +147,5 @@ export function withLiveTags(entries: Entry[], live: Map<string, { ids: string[]
   for (const v of live.values()) {
     for (const r of v.rows) if (!have.has(r.i)) { have.add(r.i); extra.push(toEntry(r)); }
   }
-  return extra.length ? [...out, ...extra].sort(compareEntries) : out;
+  return extra.length ? [...out, ...extra].sort(compareDefault) : out;
 }

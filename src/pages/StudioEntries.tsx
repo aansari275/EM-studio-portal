@@ -3,9 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, X } from 'lucide-react';
 import { EntryDialog } from '../components/EntryDialog';
 import {
-  listEntries, listCustomers, restoreEntry, sortEntries, formatDate, discardDraft, newEntryId, getEntry,
+  listEntries, listCustomers, restoreEntry, formatDate, discardDraft, newEntryId, getEntry,
   appendEntryPhotos, createDraftWithPhotos, type EntryKind, type EntryPhoto, type StudioEntry,
 } from '../lib/studioEntries';
+import { groupByCustomer, sortEntries } from '../lib/entryOrder';
 import { savedPhotos, type Slot } from '../lib/photoSlots';
 import { useDeliveries, type Delivery } from '../lib/sendTo';
 import { currentActor } from '../lib/auth';
@@ -16,7 +17,7 @@ import { TrainingButton } from '../components/TrainingButton';
 
 /**
  * Custom Rugs and Sample Dispatch: one page, two kinds. Entries are grouped
- * by customer, the customer with the most recent entry first.
+ * by customer, latest added first (lib/entryOrder.ts).
  */
 const COPY: Record<EntryKind, { title: string; blurb: string; empty: string }> = {
   'custom-rug': {
@@ -59,14 +60,7 @@ export function StudioEntries({ kind }: { kind: EntryKind }) {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [all, me]);
   const groups = useMemo(() => {
     const t = term.trim().toLowerCase();
-    const shown = t ? entries.filter((e) => e.customerName.toLowerCase().includes(t)) : entries;
-    const by = new Map<string, StudioEntry[]>();
-    for (const e of shown) {
-      const k = e.customerName.trim().toLowerCase();
-      by.set(k, [...(by.get(k) || []), e]);
-    }
-    // entries arrive newest first, so each group's first entry is its newest
-    return [...by.values()].sort((a, b) => b[0].date.localeCompare(a[0].date));
+    return groupByCustomer(t ? entries.filter((e) => e.customerName.toLowerCase().includes(t)) : entries);
   }, [entries, term]);
 
   const opened = open?.mode === 'open' ? all.find((e) => e.id === open.id) : undefined;

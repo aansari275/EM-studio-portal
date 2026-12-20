@@ -292,12 +292,12 @@ export function compareEntries(a: Entry, b: Entry): number {
 /**
  * Orders the library can be shown in. Every one runs on the index row, in
  * memory, so it combines with search, filters, tags and pages. Ties fall back
- * to the default order, so a sort never shuffles equal records between pages.
+ * to newest season, so a sort never shuffles equal records between pages.
  */
 export const SORTS = [
+  { id: 'added', label: 'Recently added' },
   { id: 'new', label: 'Newest season' },
   { id: 'old', label: 'Oldest season' },
-  { id: 'added', label: 'Recently added' },
   { id: 'updated', label: 'Recently updated' },
   { id: 'az', label: 'Style number A to Z' },
   { id: 'za', label: 'Style number Z to A' },
@@ -306,7 +306,8 @@ export const SORTS = [
   { id: 'tagged', label: 'Tagged first' },
 ] as const;
 export type SortKey = (typeof SORTS)[number]['id'];
-export const DEFAULT_SORT: SortKey = 'new';
+/** Latest added first (owner, 20 Dec 2026): new photos of an older style used to sit below every newer season. */
+export const DEFAULT_SORT: SortKey = 'added';
 
 export function sortFromParams(p: URLSearchParams): SortKey {
   const v = p.get('sort');
@@ -348,6 +349,9 @@ export function comparatorFor(sort: SortKey): (a: Entry, b: Entry) => number {
     default: return compareEntries;
   }
 }
+
+/** The order the index is kept in (libraryIndex.ts), so the default needs no second sort. */
+export const compareDefault = comparatorFor(DEFAULT_SORT);
 
 /** A sorted copy; the default order is returned as given (the index and search already keep it). */
 export function sortEntries(entries: Entry[], sort: SortKey): Entry[] {

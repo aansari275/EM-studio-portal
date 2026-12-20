@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   archiveRow, showroomRow, toEntry, dedupeRows, compareEntries, searchMatcher, tagsMatching, canonicalTag,
   passes, facetCounts, emptyFilters, filtersFromParams, paramsFor, fibresOf, colourFamilies, canonicalConstruction,
-  sortEntries, sortFromParams, SORTS, DEFAULT_SORT,
+  sortEntries, sortFromParams, SORTS, DEFAULT_SORT, comparatorFor, compareDefault,
 } from './libraryFacets';
 
 const sr = (id: string, d: Record<string, unknown>) => toEntry(showroomRow(id, d)!);
@@ -90,7 +90,8 @@ describe('library facets', () => {
     const b = sr('b', { styleNumber: 'EM-25-MA-10', createdAt: 2000, updatedAt: 9000, tags: ['Punja'] });
     const c = em('c', { styleDisplay: 'EM-19-MA-5', photos: [{ url: 'u' }], updatedAt: 4000 });
     const d = sr('d', { styleNumber: 'OLD-STYLE', createdAt: 1000 });
-    const order = (k: Parameters<typeof sortEntries>[1]) => sortEntries([a, b, c, d], k).map((e) => e.row.i);
+    const order = (k: Parameters<typeof sortEntries>[1]) => [a, b, c, d].sort(comparatorFor(k)).map((e) => e.row.i);
+    expect(order('new')).toEqual(['a', 'b', 'em:c', 'd']);
     expect(order('old')).toEqual(['em:c', 'b', 'a', 'd']);
     expect(order('added')).toEqual(['a', 'b', 'd', 'em:c']);
     expect(order('updated')).toEqual(['b', 'em:c', 'a', 'd']);
@@ -102,7 +103,17 @@ describe('library facets', () => {
     const typo = em('t', { styleDisplay: 'EM-2 0-CO-457' });
     expect(sortEntries([typo, c], 'az').map((e) => e.row.i)).toEqual(['em:c', 'em:t']);
     const input = [a, b];
-    expect(sortEntries(input, 'new')).toBe(input);
+    expect(sortEntries(input, DEFAULT_SORT)).toBe(input);
+    expect(sortEntries([c, a], 'new').map((e) => e.row.i)).toEqual(['a', 'em:c']);
+  });
+
+  it('opens on the latest added, whatever season the style is from', () => {
+    const oldSeasonToday = sr('today', { styleNumber: 'EM-25-FA-9745', createdAt: 9000 });
+    const newSeasonBefore = sr('before', { styleNumber: 'EM-26-MA-10543', createdAt: 5000 });
+    const archive = em('arc', { styleDisplay: 'EM-26-MA-1', updatedAt: 9999 });
+    expect([archive, newSeasonBefore, oldSeasonToday].sort(compareDefault).map((e) => e.row.i))
+      .toEqual(['today', 'before', 'em:arc']);
+    expect(sortFromParams(new URLSearchParams(''))).toBe('added');
   });
 
   it('keeps the sort in the URL, default left out, junk ignored', () => {

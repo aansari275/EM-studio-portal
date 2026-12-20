@@ -8,6 +8,7 @@ import { db, storage } from './firebase';
 import { currentUserEmail, type Actor } from './auth';
 import { getSavedCustomers } from './options';
 import { patchOnExit } from './exitSave';
+import { sortEntries } from './entryOrder';
 import { parseSlideLayout, type SlideLayout } from './deckSlots';
 
 /**
@@ -115,11 +116,6 @@ function checkDetails(d: EntryDetails): EntryDetails {
   if (!customerName) throw new Error('Choose a customer.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) throw new Error('Choose a date.');
   return { customerName, customerCode: d.customerCode || null, date: d.date, note: d.note.trim() };
-}
-
-/** Newest date first, then newest created first. */
-export function sortEntries(list: StudioEntry[]): StudioEntry[] {
-  return [...list].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
 }
 
 export async function listEntries(kind: EntryKind): Promise<StudioEntry[]> {
