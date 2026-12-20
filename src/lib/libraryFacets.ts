@@ -295,10 +295,10 @@ export function compareEntries(a: Entry, b: Entry): number {
  * to the default order, so a sort never shuffles equal records between pages.
  */
 export const SORTS = [
-  { id: 'new', label: 'Newest season' },
-  { id: 'old', label: 'Oldest season' },
   { id: 'added', label: 'Recently added' },
   { id: 'updated', label: 'Recently updated' },
+  { id: 'new', label: 'Newest season' },
+  { id: 'old', label: 'Oldest season' },
   { id: 'az', label: 'Style number A to Z' },
   { id: 'za', label: 'Style number Z to A' },
   { id: 'photo', label: 'Photo ready first' },
@@ -306,7 +306,12 @@ export const SORTS = [
   { id: 'tagged', label: 'Tagged first' },
 ] as const;
 export type SortKey = (typeof SORTS)[number]['id'];
-export const DEFAULT_SORT: SortKey = 'new';
+/**
+ * The library opens on what was added last (Abdul, 20 Dec 2026): a new design
+ * goes on top whatever year its style number carries. Ties (records with the
+ * same or no added date) fall back to newest season.
+ */
+export const DEFAULT_SORT: SortKey = 'added';
 
 export function sortFromParams(p: URLSearchParams): SortKey {
   const v = p.get('sort');
@@ -349,9 +354,9 @@ export function comparatorFor(sort: SortKey): (a: Entry, b: Entry) => number {
   }
 }
 
-/** A sorted copy; the default order is returned as given (the index and search already keep it). */
+/** A sorted copy; newest season is returned as given (the index and search already keep it). */
 export function sortEntries(entries: Entry[], sort: SortKey): Entry[] {
-  return sort === DEFAULT_SORT ? entries : [...entries].sort(comparatorFor(sort));
+  return sort === 'new' ? entries : [...entries].sort(comparatorFor(sort));
 }
 
 // ---------------------------------------------------------------- filters

@@ -112,5 +112,8 @@ describe('library facets', () => {
     expect(p.get('sort')).toBe('za');
     expect(sortFromParams(new URLSearchParams(p.toString()))).toBe('za');
     expect(sortFromParams(new URLSearchParams('sort=nonsense'))).toBe(DEFAULT_SORT);
+    // Opens on what was added last, so a new EM-25 design is not buried under older EM-26 ones.
+    expect(DEFAULT_SORT).toBe('added');
+    expect(SORTS[0].id).toBe(DEFAULT_SORT);
   });
 });

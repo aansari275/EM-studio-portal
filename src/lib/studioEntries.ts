@@ -9,6 +9,7 @@ import { currentUserEmail, type Actor } from './auth';
 import { getSavedCustomers } from './options';
 import { patchOnExit } from './exitSave';
 import { parseSlideLayout, type SlideLayout } from './deckSlots';
+import { lastAdded, sortEntries } from './studioEntrySort';
 
 /**
  * Custom Rugs and Sample Dispatch: photos filed by customer and date.
@@ -117,10 +118,7 @@ function checkDetails(d: EntryDetails): EntryDetails {
   return { customerName, customerCode: d.customerCode || null, date: d.date, note: d.note.trim() };
 }
 
-/** Newest date first, then newest created first. */
-export function sortEntries(list: StudioEntry[]): StudioEntry[] {
-  return [...list].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
-}
+export { lastAdded, sortEntries };
 
 export async function listEntries(kind: EntryKind): Promise<StudioEntry[]> {
   // One equality filter only, so no composite index is needed; sorted here.

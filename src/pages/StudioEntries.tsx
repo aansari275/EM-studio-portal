@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, X } from 'lucide-react';
 import { EntryDialog } from '../components/EntryDialog';
 import {
-  listEntries, listCustomers, restoreEntry, sortEntries, formatDate, discardDraft, newEntryId, getEntry,
+  listEntries, listCustomers, restoreEntry, sortEntries, lastAdded, formatDate, discardDraft, newEntryId, getEntry,
   appendEntryPhotos, createDraftWithPhotos, type EntryKind, type EntryPhoto, type StudioEntry,
 } from '../lib/studioEntries';
 import { savedPhotos, type Slot } from '../lib/photoSlots';
@@ -65,8 +65,8 @@ export function StudioEntries({ kind }: { kind: EntryKind }) {
       const k = e.customerName.trim().toLowerCase();
       by.set(k, [...(by.get(k) || []), e]);
     }
-    // entries arrive newest first, so each group's first entry is its newest
-    return [...by.values()].sort((a, b) => b[0].date.localeCompare(a[0].date));
+    // entries arrive newest upload first, so each group's first entry is its newest
+    return [...by.values()].sort((a, b) => lastAdded(b[0]).localeCompare(lastAdded(a[0])));
   }, [entries, term]);
 
   const opened = open?.mode === 'open' ? all.find((e) => e.id === open.id) : undefined;

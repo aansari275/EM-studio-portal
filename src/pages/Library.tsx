@@ -14,7 +14,7 @@ import {
 import { loadLibraryIndex, fetchRecords, liveTagMembers, withLiveTags, type LibraryIndex } from '../lib/libraryIndex';
 import {
   PAGE_SIZE, activeCount, canonicalTag, filtersFromParams, paramsFor, passes, searchMatcher, tagsMatching,
-  sortEntries, sortFromParams, type Filters, type IndexRow, type SortKey,
+  sortEntries, sortFromParams, DEFAULT_SORT, type Entry, type Filters, type IndexRow, type SortKey,
 } from '../lib/libraryFacets';
 import { addTagToMany } from '../lib/tags';
 import { useSelection } from '../lib/selection';
@@ -207,7 +207,13 @@ export function Library() {
   }, [entries, debounced, tagHits]);
   // An explicit sort orders the whole result set, live tag hits included (all
   // in memory, never partial); the default keeps tagged rugs first for a tag search.
-  const results = useMemo(() => sortEntries(matched.filter((e) => passes(e, filters)), sort), [matched, filters, sort]);
+  const results = useMemo(() => {
+    const list = matched.filter((e) => passes(e, filters));
+    if (sort !== DEFAULT_SORT || !tagHits.length) return sortEntries(list, sort);
+    const hit = new Set(tagHits);
+    const isTagged = (e: Entry) => e.tags.some((t) => hit.has(t));
+    return [...sortEntries(list.filter(isTagged), sort), ...sortEntries(list.filter((e) => !isTagged(e)), sort)];
+  }, [matched, filters, sort, tagHits]);
   const totalPages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
   const tagsLoading = liveQs.some((q) => q.isLoading);
 
