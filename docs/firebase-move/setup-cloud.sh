@@ -101,9 +101,9 @@ gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=glo
   gcloud iam workload-identity-pools providers create-oidc "$PROVIDER" --location=global --workload-identity-pool="$POOL" \
     --display-name="EM websites" --issuer-uri="https://token.actions.githubusercontent.com" \
     --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
-    --attribute-condition="assertion.repository in ['aansari275/em-studio-portal'] && assertion.ref == 'refs/heads/main'"
+    --attribute-condition="assertion.repository in ['aansari275/EM-studio-portal'] && assertion.ref == 'refs/heads/main'"
 gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --role=roles/iam.workloadIdentityUser --quiet \
-  --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${POOL}/attribute.repository/aansari275/em-studio-portal" >/dev/null
+  --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${POOL}/attribute.repository/aansari275/EM-studio-portal" >/dev/null
 
 say "4/8 EM Studio secrets, from Netlify"
 save_secret STUDIO_GEMINI_API_KEY "$WORK/studio.json" GEMINI_API_KEY "$FN_SA"
