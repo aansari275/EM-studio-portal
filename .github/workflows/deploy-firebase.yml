@@ -60,4 +60,4 @@ jobs:
           workload_identity_provider: ${{ env.WIF }}
           service_account: ${{ env.DEPLOY_SA }}
       - name: Deploy (live)
-        run: npx --yes firebase-tools@13 deploy --only hosting:easternmills-studio,functions:em-studio --project easternmillscom --force --non-interactive
+        run: npx --yes firebase-tools@14 deploy --only hosting:easternmills-studio,functions:em-studio --project easternmillscom --force --non-interactive
