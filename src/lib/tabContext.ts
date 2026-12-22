@@ -54,13 +54,14 @@ export function useUnsavedWork(message: string | null) {
   }, [id, message]);
 }
 
-export type TabKey = 'library' | 'custom-rugs' | 'sample-dispatch' | 'background-removal' | 'links' | 'more';
+export type TabKey = 'library' | 'custom-rugs' | 'sample-dispatch' | 'background-removal' | 'meeting-recap' | 'links' | 'more';
 
 export const TAB_PATHS: Record<TabKey, string> = {
   library: '/',
   'custom-rugs': '/custom-rugs',
   'sample-dispatch': '/sample-dispatch',
   'background-removal': '/background-removal',
+  'meeting-recap': '/meeting-recap',
   links: '/links',
   more: '/more',
 };

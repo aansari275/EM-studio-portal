@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Ellipsis, Eraser, LayoutGrid, Link2, LogOut, Menu, Ruler, Send, X } from 'lucide-react';
+import { Ellipsis, Eraser, Handshake, LayoutGrid, Link2, LogOut, Menu, Ruler, Send, X } from 'lucide-react';
 import { signOutUser, currentUserEmail } from '../lib/auth';
 import { TabContext, tabForPath, type TabContextValue, type TabKey } from '../lib/tabContext';
+import { useRecapAccess } from '../lib/useRecapAccess';
 import { Library } from '../pages/Library';
 
 /**
@@ -18,6 +19,7 @@ import { Library } from '../pages/Library';
  */
 const StudioEntries = lazy(() => import('../pages/StudioEntries').then((m) => ({ default: m.StudioEntries })));
 const BackgroundRemoval = lazy(() => import('../pages/BackgroundRemoval').then((m) => ({ default: m.BackgroundRemoval })));
+const MeetingRecap = lazy(() => import('../pages/MeetingRecap').then((m) => ({ default: m.MeetingRecap })));
 const MyLinks = lazy(() => import('../pages/MyLinks').then((m) => ({ default: m.MyLinks })));
 const More = lazy(() => import('../pages/More').then((m) => ({ default: m.More })));
 
@@ -25,6 +27,8 @@ type TabDef = {
   key: TabKey; path: string; label: string; Icon: typeof LayoutGrid; render: () => ReactNode;
   /** Not in the sidebar: opens only from its URL (owner, 23 Nov 2026: More is off the sidebar). */
   hidden?: boolean;
+  /** In the sidebar only for a login the ERP lets into the meeting recaps. */
+  needsRecap?: boolean;
 };
 
 const TABS: TabDef[] = [
@@ -35,6 +39,7 @@ const TABS: TabDef[] = [
     render: () => <StudioEntries kind="sample-dispatch" /> },
   { key: 'background-removal', path: '/background-removal', label: 'Background Removal', Icon: Eraser,
     render: () => <BackgroundRemoval /> },
+  { key: 'meeting-recap', path: '/meeting-recap', label: 'Meeting Recap', Icon: Handshake, render: () => <MeetingRecap />, needsRecap: true },
   { key: 'links', path: '/links', label: 'My links', Icon: Link2, render: () => <MyLinks /> },
   { key: 'more', path: '/more', label: 'More', Icon: Ellipsis, render: () => <More />, hidden: true },
 ];
@@ -252,12 +257,13 @@ const itemCls = ({ isActive }: { isActive: boolean }) =>
 
 function SideNav({ onPick, firstRef }: { onPick: () => void; firstRef?: React.Ref<HTMLAnchorElement> }) {
   const email = currentUserEmail();
+  const recaps = useRecapAccess().data === true;
   return (
     <>
       <div className="px-5 pb-6 pt-6"><Brand /></div>
       <nav aria-label="Main" className="flex-1 overflow-y-auto px-3">
         <ul className="space-y-0.5">
-          {TABS.filter((t) => !t.hidden).map((t, i) => (
+          {TABS.filter((t) => !t.hidden && (!t.needsRecap || recaps)).map((t, i) => (
             <li key={t.key}>
               <NavLink to={t.path} end={t.path === '/'} onClick={onPick} className={itemCls}
                 ref={i === 0 ? firstRef : undefined}>
