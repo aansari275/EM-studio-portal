@@ -1,7 +1,7 @@
 import { auth } from './auth';
 import { normaliseImage } from './imageIntake';
 import { fitSize } from './canvasImage';
-import { sameId, steady, studioUrl, type RecapDoc, type RecapRow, type StudioDesign, type StudioShot } from './recap';
+import { sameId, steady, studioUrl, type RecapDoc, type RecapRow, type RugChange, type StudioDesign, type StudioShot } from './recap';
 
 /** The ERP's function for this page. Its address is public; the studio user's Google sign in is what opens it. */
 const ENDPOINT = import.meta.env.VITE_RECAP_ENDPOINT || 'https://usljdfswxnovlhzmwbvx.supabase.co/functions/v1/recap-studio';
@@ -41,7 +41,9 @@ export async function mayOpenRecaps(): Promise<boolean> {
   }
 }
 const held = new Map<string, { url: string; thumb: string; at: number }>();
-const kept = (d: RecapDoc) => steady(d, held, Date.now());
+// the recap as the ERP last answered it: a change of a list (the changes of a rug) is made on this, never on what a screen still shows
+const latest = new Map<string, RecapDoc>();
+const kept = (d: RecapDoc) => { const s = steady(d, held, Date.now()); latest.set(s.recap.id, s); return s; };
 
 export const listRecaps = async (q: string): Promise<RecapRow[]> => (await call<{ rows: RecapRow[] }>({ do: 'list', q })).rows;
 export const getRecap = async (id: string): Promise<RecapDoc> => kept(await call<RecapDoc>({ do: 'get', id }));
@@ -56,6 +58,11 @@ function inLine<T>(fn: () => Promise<T>): Promise<T> {
 }
 export type Changes = { recap?: { photos_done: boolean }; items?: Record<string, unknown>[] };
 export const saveRecap = (id: string, changes: Changes): Promise<RecapDoc> => inLine(async () => kept(await call<RecapDoc>({ do: 'save', id, changes })));
+
+/** The changes of one rug, edited: read, changed and saved in one turn, so two quick edits never undo each other. */
+export const editChanges = (id: string, itemId: string, edit: (now: RugChange[]) => RugChange[]): Promise<RecapDoc> =>
+  inLine(async () => kept(await call<RecapDoc>({ do: 'save', id, changes: { items: [{ id: itemId, changes: edit(changesNow(id, itemId)) }] } })));
+const changesNow = (id: string, itemId: string): RugChange[] => latest.get(id)?.items.find((i) => i.id === itemId)?.changes ?? [];
 
 type Ready = { view: Blob; thumb: Blob; w: number; h: number };
 async function jpeg(img: ImageBitmap, side: number, quality: number): Promise<{ blob: Blob; w: number; h: number }> {
@@ -94,6 +101,13 @@ export async function putPhoto(recapId: string, itemId: string, photoId: string,
   const r = await ready(await normaliseImage(file));
   onStep('Uploading');
   return inLine(async () => kept(await call<RecapDoc>(form(recapId, itemId, photoId, r, { kind: 'clean' }), 90_000)));
+}
+/** Uploads the picture beside a change. */
+export async function putChangePhoto(recapId: string, itemId: string, photoId: string, file: File, edit: (now: RugChange[]) => RugChange[], onStep: (s: string) => void): Promise<RecapDoc> {
+  onStep('Opening');
+  const r = await ready(await normaliseImage(file));
+  onStep('Uploading');
+  return inLine(async () => kept(await call<RecapDoc>(form(recapId, itemId, photoId, r, { kind: 'change', changes: JSON.stringify(edit(changesNow(recapId, itemId))) }), 90_000)));
 }
 /** Puts a Library photo on a rug, with the recap's own copy of it. When the copy cannot be made the choice is saved alone and the ERP makes its copy later. */
 export async function putStudioPhoto(recapId: string, itemId: string, s: StudioShot, onStep: (s: string) => void): Promise<RecapDoc> {

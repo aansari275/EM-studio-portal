@@ -236,7 +236,7 @@ netlify deploy --prod
 | `/rug-gallery` | Browse all designs from showroom_products |
 | `/rug-gallery/:designName` | View design details, color variants, and upload photos |
 | `/admin/migrate` | Admin page for data migrations (internal use) |
-| `/meeting-recap`, `/meeting-recap?m=<id>` | Meeting Recap: the buyer meetings of the EMPL ERP, proper photos put in here |
+| `/meeting-recap`, `/meeting-recap?m=<id>` | Meeting Recap: the buyer meetings of the EMPL ERP, proper photos, the changes from the meeting's notes and the quote price put in here |
 
 ## Features
 - Mobile-friendly design (works great on phones)
@@ -498,7 +498,8 @@ Owner: tag rugs, find rugs by tag, browse the WHOLE library (not the newest 200)
 Owner: "Nahid has her studio login so just add it in there." The meeting recaps live in the EMPL ERP (Supabase, repo `empl-erp`), not in Firestore. Sidebar item **Meeting Recap**: list of meetings, then every rug with the meeting photo and the back beside the proper photo (upload, drop on the tile, or pick a Library photo), the four label words, "The meeting photo is fine", "Photos are done". A change shows at once in the ERP, on the buyer's link and in its PDF and PowerPoint.
 
 - **No ERP key in this repo or page.** `lib/recapIO.ts` posts to the ERP's edge function `recap-studio` with the signed-in user's Firebase ID token. The function checks it with Google's keys (audience easternmillscom, verified @easternmills.com address, signed in with Google) and the ERP's own list: Setup > Settings > "Meeting recap photos in EM Studio" (owner only). `config/studio_portal_access` does NOT open it, on purpose: Firestore here is open to writes.
-- **Never sent here:** prices, private notes, handwriting, the buyer link, buyer names (the code shows). Enforced in the ERP database (`app.recap_desk`), not in this page.
+- **Notes, changes and the quote price (23 Dec 2026, `pages/MeetingRecapNotes.tsx`).** Every note of the meeting shows as it was written and cannot be changed here; the changes written from them (colour change, colourway, colour from another design, other) are what the buyer reads. The quote price is the only price here.
+- **Never sent here:** costing, approximate prices, the buyer link, buyer names (the code shows). Enforced in the ERP database (`app.recap_desk`), not in this page.
 - The sidebar item shows only when the ERP says yes (`lib/useRecapAccess.ts`). Allowed page origins are listed in the function: a new address of this site must be added there.
 - Saves go one after another (`inLine`), because each answer is the whole recap. A failed save keeps its row with Try again; the photo id stays the same, so a second try never makes a second photo.
 - Library photos in the picker come from the ERP's hourly copy of the Library, so a design added today can take an hour. The recap gets its own copy; `sameId()` must stay equal to the ERP's (`web/src/lib/recap/model.ts`), tested.

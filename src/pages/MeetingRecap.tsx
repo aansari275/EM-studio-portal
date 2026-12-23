@@ -4,15 +4,17 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, ImagePlus, Images, Search, X } from 'lucide-react';
 import { ACCEPT } from '../lib/imageIntake';
 import { useTabActive, useUnsavedWork } from '../lib/tabContext';
-import { dayWords, fieldChange, needsPhoto, placeWords, rugName, rugsOf, shotsOf, studioUrl, todoWords, type Field, type RecapDoc, type RecapRow, type Rug, type StudioShot } from '../lib/recap';
-import { findShots, getRecap, listRecaps, putPhoto, putStudioPhoto, saveRecap, RecapError, type Changes } from '../lib/recapIO';
+import { dayWords, fieldChange, needsNotes, needsPhoto, placeWords, rugName, rugsOf, shotsOf, studioUrl, todoWords, type Field, type RecapDoc, type RecapPhoto, type RecapRow, type Rug, type RugChange, type StudioShot } from '../lib/recap';
+import { editChanges, findShots, getRecap, listRecaps, putChangePhoto, putPhoto, putStudioPhoto, saveRecap, RecapError, type Changes } from '../lib/recapIO';
+import { Marked, MeetingNotes, RefPicker, RugWork } from './MeetingRecapNotes';
 import { useRecapAccess } from '../lib/useRecapAccess';
 import { Working } from '../components/Working';
 
 /**
  * Meeting Recap: the photos of the buyer meetings kept in the EMPL ERP. Every rug shows the photo from the meeting beside
  * the proper one; the proper one is uploaded here or picked from the Library's photos, and it shows at once in the ERP, on
- * the buyer's link and in the PDF and PowerPoint. Prices and private notes never come here (lib/recap.ts says how).
+ * the buyer's link and in the PDF and PowerPoint. Beside them stand Abdul's notes, the changes written from them, and the
+ * quote price (MeetingRecapNotes.tsx). Costings never come here (lib/recap.ts says how).
  */
 const BTN = 'inline-flex min-h-[40px] items-center justify-center gap-2 rounded-sm px-3.5 py-2 text-[13px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69] disabled:opacity-50 ';
 const MAIN = BTN + 'bg-[#2F4C69] font-semibold text-white hover:bg-[#243b52]';
@@ -55,7 +57,7 @@ function List({ onOpen }: { onOpen: (id: string) => void }) {
   return (
     <>
       <h1 className="mt-8 font-serif text-[26px] font-normal">Meeting Recap</h1>
-      <p className="mt-1 text-sm text-neutral-500">Buyer meetings from the ERP. Put in the proper photos, and the buyer's link and presentation change with them.</p>
+      <p className="mt-1 text-sm text-neutral-500">Buyer meetings from the ERP. Put in the proper photos, work Abdul's notes in and type the quote price. The buyer's link and presentation change with them.</p>
       <label className="mt-6 flex max-w-md items-center gap-2 border-b border-neutral-300 pb-2 focus-within:border-[#2F4C69]">
         <Search className="h-4 w-4 text-neutral-400" aria-hidden />
         <input type="search" value={term} onChange={(e) => setTerm(e.target.value)} placeholder="City, style number or colour" aria-label="Find a meeting" className="w-full bg-transparent text-sm outline-none" />
@@ -68,7 +70,7 @@ function List({ onOpen }: { onOpen: (id: string) => void }) {
   );
 }
 function Card({ r, onOpen }: { r: RecapRow; onOpen: () => void }) {
-  const todo = !r.photos_done_at && r.todo > 0;
+  const todo = (!r.photos_done_at && r.todo > 0) || !!r.notes;
   return (
     <li>
       <button type="button" onClick={onOpen} data-recap={r.id} className="group block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#2F4C69]">
@@ -102,7 +104,8 @@ function Meeting({ id, onBack }: { id: string; onBack: () => void }) {
   // every rug that was still to do in this visit: it stays on the screen once its photo is in, so she sees it land
   const [mine, setMine] = useState<ReadonlySet<string>>(new Set());
   const [pick, setPick] = useState<string | null>(null);
-  const [big, setBig] = useState<{ src: string; title: string } | null>(null);
+  const [big, setBig] = useState<{ src?: string; photo?: RecapPhoto; title: string } | null>(null);
+  const [ref, setRef] = useState<{ rug: string; c: RugChange } | null>(null);
   useUnsavedWork(working ? 'A photo is still being saved. Closing now loses it.' : failed ? 'Something here is not saved yet. Closing now loses it.' : null);
 
   /** One change: words on the rug while it runs, the whole recap when it is in, and the same change again when it failed. */
@@ -132,9 +135,11 @@ function Meeting({ id, onBack }: { id: string; onBack: () => void }) {
   if (q.isPending) return <><Back onBack={onBack} /><Quiet>Opening the meeting…</Quiet></>;
   if (!q.data) return <><Back onBack={onBack} /><Problem error={q.error} onRetry={() => void q.refetch()} /></>;
   const gone = q.error instanceof RecapError && q.error.status === 404;
-  const r = q.data.recap, rugs = rugsOf(q.data), todo = rugs.filter((x) => needsPhoto(x.item)), left = todo.length, done = !!r.photos_done_at;
+  const r = q.data.recap, rugs = rugsOf(q.data), photo = rugs.filter((x) => needsPhoto(x.item)).length, notes = rugs.filter(needsNotes).length, todo = rugs.filter((x) => needsPhoto(x.item) || needsNotes(x)), left = todo.length, done = !!r.photos_done_at;
   if (todo.some((x) => !mine.has(x.item.id))) setMine(new Set([...mine, ...todo.map((x) => x.item.id)]));
-  const some = rugs.filter((x) => mine.has(x.item.id)), shown = all || !some.length ? rugs : some, picked = rugs.find((x) => x.item.id === pick);
+  const some = rugs.filter((x) => mine.has(x.item.id)), shown = all || !some.length ? rugs : some, picked = rugs.find((x) => x.item.id === pick), refRug = ref && rugs.find((x) => x.item.id === ref.rug);
+  const seeBig = (p: RecapPhoto, title: string) => setBig({ photo: p, title });
+  const edit = (itemId: string, f: (now: RugChange[]) => RugChange[]) => run(itemId + 'c', 'Saving', () => editChanges(id, itemId, f));
   return (
     <>
       <Back onBack={onBack} />
@@ -149,18 +154,26 @@ function Meeting({ id, onBack }: { id: string; onBack: () => void }) {
         </div>
       </div>
       <p className="mt-5 border-y border-neutral-200 py-3 text-[13.5px]" aria-live="polite" data-left={left}>
-        {gone ? 'This meeting was taken off in the ERP.' : !rugs.length ? 'No rugs on this meeting yet.' : left ? `${left} of ${rugs.length} ${rugs.length === 1 ? 'rug still needs a proper photo.' : 'rugs still need a proper photo.'}` : 'Every rug has its photo.'}
+        {gone ? 'This meeting was taken off in the ERP.' : !rugs.length ? 'No rugs on this meeting yet.' : left ? `${[photo ? `${photo} of ${rugs.length} ${rugs.length === 1 ? 'rug still needs a proper photo' : 'rugs still need a proper photo'}` : '', notes ? `${notes} ${notes === 1 ? 'rug has' : 'rugs have'} notes to work in` : ''].filter(Boolean).join(', ')}.` : 'Every rug is ready.'}
         {working && <span className="ml-2 text-neutral-500">Saving…</span>}
       </p>
       <Failed b={busy.done} />
+      <MeetingNotes recap={r} photos={q.data.photos} onBig={seeBig} />
       <ul>
         {shown.map((x) => <Row key={x.item.id} r={x} busy={busy[x.item.id]} words={busy[x.item.id + 'w']} onPick={() => setPick(x.item.id)} onBig={(src, title) => setBig({ src, title })}
           onFile={(f) => upload(x.item.id, f)} onKeep={() => save(x.item.id, { items: [{ id: x.item.id, photo_ok: true }] })}
-          onWord={(k, v) => save(x.item.id + 'w', { items: [fieldChange(x.item, k, v)] })} />)}
+          onWord={(k, v) => save(x.item.id + 'w', { items: [fieldChange(x.item, k, v)] })}>
+          <RugWork doc={q.data} r={x} off={r.show_quotes === false} onBig={seeBig} onEdit={(f) => edit(x.item.id, f)} onPic={(c) => setRef({ rug: x.item.id, c })}
+            onQuote={(usd, unit) => save(x.item.id + 'q', { items: [{ id: x.item.id, quote_usd: usd, quote_unit: unit }] })} onDone={(done) => save(x.item.id + 'n', { items: [{ id: x.item.id, notes_in: done }] })} />
+          {['c', 'q', 'n'].map((k) => <Failed key={k} b={busy[x.item.id + k]} />)}
+        </Row>)}
       </ul>
       {picked && <Picker rug={picked} onClose={() => setPick(null)} onFile={(f) => { upload(picked.item.id, f); setPick(null); }} onShot={(s) => { choose(picked.item.id, s); setPick(null); }}
         onUse={(front) => { save(picked.item.id, { items: [{ id: picked.item.id, front_pick: front, ...(front === 'meeting' ? { photo_ok: true } : {}) }] }); setPick(null); }} />}
-      {big && <Sheet title={big.title} onClose={() => setBig(null)}><img src={big.src} alt={big.title} className="mx-auto max-h-[75vh] max-w-full object-contain" /></Sheet>}
+      {big && <Sheet title={big.title} onClose={() => setBig(null)}>{big.photo ? <div className="mx-auto h-[72vh] max-w-full"><Marked p={big.photo} big /></div> : <img src={big.src} alt={big.title} className="mx-auto max-h-[75vh] max-w-full object-contain" />}</Sheet>}
+      {ref && refRug && <Sheet title={ref.c.what === 'from' ? 'Colour from which design?' : 'Picture beside this change'} onClose={() => setRef(null)}><RefPicker doc={q.data} rugs={rugs} r={refRug} c={ref.c}
+        onPick={(f) => { edit(ref.rug, (now) => now.map((c) => (c.id === ref.c.id ? { ...c, ...f } : c))); setRef(null); }}
+        onFile={(file) => { const photoId = crypto.randomUUID(); run(ref.rug + 'c', 'Opening', (say) => putChangePhoto(id, ref.rug, photoId, file, (now) => now.map((c) => (c.id === ref.c.id ? { ...c, photo: photoId, studio: null } : c)), say)); setRef(null); }} /></Sheet>}
     </>
   );
 }
@@ -175,8 +188,8 @@ function Failed({ b }: { b: Busy | undefined }) {
 }
 
 const FIELDS: [Field, string][] = [['style_no', 'Style'], ['colour', 'Colour'], ['material', 'Material'], ['size', 'Size']];
-function Row({ r, busy, words, onPick, onBig, onFile, onKeep, onWord }: {
-  r: Rug; busy: Busy | undefined; words: Busy | undefined; onPick: () => void; onBig: (src: string, title: string) => void; onFile: (f: File) => void; onKeep: () => void; onWord: (k: Field, v: string) => void;
+function Row({ r, busy, words, onPick, onBig, onFile, onKeep, onWord, children }: {
+  r: Rug; busy: Busy | undefined; words: Busy | undefined; onPick: () => void; onBig: (src: string, title: string) => void; onFile: (f: File) => void; onKeep: () => void; onWord: (k: Field, v: string) => void; children?: ReactNode;
 }) {
   const [over, setOver] = useState(false), name = rugName(r), running = busy && 'label' in busy ? busy : null, i = r.item;
   const tile = 'relative block aspect-square w-full overflow-hidden rounded-sm bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69]';
@@ -210,6 +223,7 @@ function Row({ r, busy, words, onPick, onBig, onFile, onKeep, onWord }: {
         </div>
         <Failed b={busy} />
       </div>
+      {children}
     </li>
   );
 }

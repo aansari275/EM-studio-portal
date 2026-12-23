@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fieldChange, needsPhoto, rugsOf, sameId, shotsOf, steady, studioUrl, todoWords, type RecapDoc, type RecapItem, type RecapPhoto } from './recap';
+import { fieldChange, hasNotes, needsNotes, needsPhoto, readPrice, rugsOf, sameId, shotsOf, steady, strokePath, studioUrl, todoWords, type RecapDoc, type RecapItem, type RecapPhoto } from './recap';
 
 const item = (o: Partial<RecapItem> = {}): RecapItem => ({ id: 'i1', position: 1, style_no: 'EM-26-MA-10399', construction: null, material: null, colour: null, size: null, label: null, front_pick: 'meeting', studio_photo: null, studio_colour: null, photo_ok: false, ...o });
 const photo = (o: Partial<RecapPhoto>): RecapPhoto => ({ id: 'p1', item_id: 'i1', kind: 'front', w: 1, h: 1, caption: null, position: 1, url: 'https://x/p1', thumb: 'https://x/p1-t', ...o });
@@ -43,5 +43,25 @@ describe('recap', () => {
     expect(steady(a, held, 0).photos[0].url).toBe('https://x/1');
     expect(steady(b, held, 1000).photos[0].url).toBe('https://x/1');
     expect(steady(b, held, 6 * 3600_000).photos[0].url).toBe('https://x/2');
+  });
+  it('every kind of note counts as a note, until it is worked in', () => {
+    const ink = { r: 1.3, s: [{ c: '#000', w: 0.01, p: [0.1, 0.1, 0.5, 0.4, 0.2, 0.5] }] };
+    const one = (i: Partial<RecapItem>, p: RecapPhoto[] = []) => rugsOf(doc([item(i)], p))[0];
+    expect(hasNotes(one({}))).toBe(false);
+    expect(hasNotes(one({ note_private: ' ' }))).toBe(false);
+    expect(hasNotes(one({ note_private: 'Rust, not beige' }))).toBe(true);
+    for (const kind of ['colour', 'design'] as const) expect(hasNotes(one({}, [photo({ kind })]))).toBe(true);
+    expect(hasNotes(one({}, [photo({ kind: 'front' })]))).toBe(false);
+    for (const kind of ['front', 'studio', 'note'] as const) expect(hasNotes(one({}, [photo({ kind, ink })]))).toBe(true);
+    expect(needsNotes(one({ note_private: 'x', notes_in: true }))).toBe(false);
+  });
+  it('reads a typed price, and says when it is none', () => {
+    expect(readPrice('118.50')).toBe(118.5);
+    expect(readPrice('')).toBe(null);
+    expect(readPrice('abc')).toBe('bad');
+    expect(readPrice('-4')).toBe('bad');
+  });
+  it('draws a line as one closed shape', () => {
+    expect(strokePath({ c: '#000', w: 0.01, p: [0.1, 0.1, 0.5, 0.4, 0.2, 0.5] }, 1000)).toMatch(/^M[-\d. ]/);
   });
 });
