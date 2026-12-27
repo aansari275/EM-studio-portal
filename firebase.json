@@ -6,6 +6,8 @@
     "rewrites": [
       { "source": "/api/search", "function": { "functionId": "studioSearch", "region": "us-central1" } },
       { "source": "/api/room-setting", "function": { "functionId": "studioRoomSetting", "region": "us-central1" } },
+      { "source": "/.netlify/images", "function": { "functionId": "studioImages", "region": "us-central1" } },
+      { "source": "/api/showroom-photo", "function": { "functionId": "studioShowroomPhoto", "region": "us-central1" } },
       { "source": "/mcp", "function": { "functionId": "studioMcp", "region": "us-central1" } },
       { "source": "**", "destination": "/index.html" }
     ],

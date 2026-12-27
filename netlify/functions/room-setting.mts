@@ -1,4 +1,5 @@
 import { verifyIdToken, type TokenUser } from '../lib/idToken.mts';
+import { erpCaller, ErpRefusal, forErp } from '../lib/erpUser.mts';
 import { buildRoomPrompt, roomStyle, istDay, validSize, type RugFt } from '../../src/lib/roomStyles.ts';
 
 /**
@@ -68,7 +69,8 @@ function encode(x: unknown): FsValue {
   return { stringValue: String(x) };
 }
 
-const auth = (token: string) => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
+// no token: the caller signed in at the ERP, and the rules of these collections ask for none
+const auth = (token: string): Record<string, string> => ({ ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json' });
 
 async function getDoc(path: string, token: string): Promise<Record<string, unknown> | null> {
   const res = await fetch(`${FS}/${path}?key=${API_KEY}`, { headers: auth(token) });
@@ -178,7 +180,7 @@ async function fetchRug(origin: string, path: string): Promise<{ bytes: Uint8Arr
 
 async function upload(path: string, bytes: Uint8Array, token: string): Promise<string> {
   const res = await fetch(`https://firebasestorage.googleapis.com/v0/b/${BUCKET}/o?uploadType=media&name=${encodeURIComponent(path)}`, {
-    method: 'POST', headers: { Authorization: `Firebase ${token}`, 'Content-Type': 'image/jpeg' }, body: bytes,
+    method: 'POST', headers: { ...(token ? { Authorization: `Firebase ${token}` } : {}), 'Content-Type': 'image/jpeg' }, body: bytes,
   });
   if (!res.ok) throw new Error(`upload ${res.status}`);
   const d = (await res.json()) as { downloadTokens?: string };
@@ -239,6 +241,16 @@ async function generate(prompt: string, rug: { bytes: Uint8Array; mime: string }
 // ---------- handler ----------
 
 async function caller(req: Request): Promise<{ user: TokenUser; token: string } | Response> {
+  try {
+    const erp = erpCaller(req);
+    if (erp) {
+      if (await erp.rpc<boolean>('studio_may', {}) !== true) return json(fail('forbidden', 'Your login does not open the photo studio.'), 403);
+      return { user: { ...erp.user, emailVerified: true }, token: '' };
+    }
+  } catch (e) {
+    if (e instanceof ErpRefusal) return json(fail(e.status === 401 ? 'auth' : 'forbidden', e.message), e.status);
+    return json(fail('network', 'Could not check the sign in. Try again.'), 502);
+  }
   const h = req.headers.get('authorization') || '';
   const token = h.toLowerCase().startsWith('bearer ') ? h.slice(7).trim() : '';
   if (!token) return json(fail('auth', 'Sign in again.'), 401);
@@ -252,7 +264,7 @@ async function caller(req: Request): Promise<{ user: TokenUser; token: string } 
 
 const slug = (s: string) => (s || '').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'UNKNOWN';
 
-export default async (req: Request) => {
+export default forErp(async (req: Request) => {
   const who = await caller(req);
   if (who instanceof Response) return who;
   const { user, token } = who;
@@ -345,6 +357,6 @@ export default async (req: Request) => {
     },
   });
   return new Response(stream, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' } });
-};
+});
 
 export const config = { path: '/api/room-setting' };

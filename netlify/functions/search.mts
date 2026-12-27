@@ -16,6 +16,8 @@
  * and fetches the next page as she scrolls. Scanning the slim index for the
  * total is cheap; only the page itself goes through batchGet.
  */
+import { forErp } from '../lib/erpUser.mts';
+
 const BASE = 'https://firestore.googleapis.com/v1/projects/easternmillscom/databases/(default)/documents';
 const COLLECTION = 'showroom_products';
 const FIELDS = ['styleNumber', 'displayName', 'baseStyleNumber', 'productId',
@@ -99,7 +101,7 @@ async function fetchDocs(ids: string[]): Promise<any[]> {
   return ids.map((id) => byId.get(id)).filter(Boolean);
 }
 
-export default async (req: Request) => {
+export default forErp(async (req: Request) => {
   const url = new URL(req.url);
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
@@ -130,6 +132,6 @@ export default async (req: Request) => {
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : 'search failed' }, 500);
   }
-};
+});
 
 export const config = { path: '/api/search' };

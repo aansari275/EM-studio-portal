@@ -13,6 +13,8 @@ import type { Response as ExpressResponse } from 'express';
 
 import search from '../../netlify/functions/search.mts';
 import roomSetting from '../../netlify/functions/room-setting.mts';
+import images from './images.mts';
+import showroomPhoto from '../../netlify/functions/showroom-photo.mts';
 import mcp from '../../netlify/functions/mcp.mts';
 import { buildLibraryIndex } from '../../netlify/lib/libraryIndex.mts';
 
@@ -70,6 +72,12 @@ export const studioRoomSetting = onRequest(
   { ...common, memory: '1GiB', timeoutSeconds: 180, secrets: [GEMINI] },
   wrap(roomSetting, { gemini: true }),
 );
+
+// small copies of the photos, at the address Netlify had for them (/.netlify/images)
+export const studioImages = onRequest({ ...common, memory: '1GiB', cpu: 1, timeoutSeconds: 60, concurrency: 4, maxInstances: 20 }, wrap(images));
+
+// a photo of the showroom list (the ERP and its phone app) into the library; the sign in is the ERP's (netlify/lib/erpUser.mts)
+export const studioShowroomPhoto = onRequest({ ...common, memory: '512MiB', timeoutSeconds: 120, concurrency: 8 }, wrap(showroomPhoto));
 
 export const studioMcp = onRequest(
   { ...common, memory: '512MiB', timeoutSeconds: 120, secrets: [MCP_TOKEN] },
