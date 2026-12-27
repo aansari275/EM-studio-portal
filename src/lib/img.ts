@@ -13,8 +13,17 @@ export function thumb(raw: string | undefined, width = 700): string {
   const url = fixStorageUrl(raw);
   if (import.meta.env.DEV) return url;
   if (!/^https?:\/\//.test(url)) return url;
-  return `/.netlify/images?url=${encodeURIComponent(url)}&w=${width}&fm=webp&q=72`;
+  return `${IMAGE_CDN}?url=${encodeURIComponent(url)}&w=${width}&fm=webp&q=72`;
 }
+
+/**
+ * Where small copies are made. studio.easternmills.com is served by Firebase
+ * Hosting since 21 Dec 2026, which has no `/.netlify/images`: the address
+ * answered with the page itself, so every photo on it (buyer links too) was
+ * blank. Off the Netlify site the full address is used, as the ERP does.
+ */
+const onNetlify = typeof window !== 'undefined' && /\.netlify\.app$/.test(window.location.hostname);
+export const IMAGE_CDN = `${onNetlify ? '' : 'https://em-studio-portal.netlify.app'}/.netlify/images`;
 
 const BUCKET = 'easternmillscom.firebasestorage.app';
 const PUBLIC_HOST = `https://storage.googleapis.com/${BUCKET}/`;

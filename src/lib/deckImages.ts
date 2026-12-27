@@ -11,7 +11,7 @@
  * can fit the rug inside its slot without stretching it, and the deck size is
  * known before anything is downloaded.
  */
-import { fixStorageUrl } from './img';
+import { fixStorageUrl, IMAGE_CDN } from './img';
 
 export type DeckImage = { data: string; w: number; h: number; bytes: number };
 export type DeckImages = Map<string, DeckImage>;
@@ -59,7 +59,7 @@ export const EMAIL_LIMIT = 25 * 1024 * 1024;
 
 // fit=contain keeps the whole rug: the photo is scaled to sit inside w x h.
 const cdnUrl = (url: string, { w, h, q }: Px) =>
-  `/.netlify/images?url=${encodeURIComponent(url)}&w=${w}&h=${h}&fit=contain&fm=jpg&q=${q}`;
+  `${IMAGE_CDN}?url=${encodeURIComponent(url)}&w=${w}&h=${h}&fit=contain&fm=jpg&q=${q}`;
 
 /**
  * A cutout is a PNG with transparency, and the CDN's JPEG turns the see-through
@@ -71,7 +71,7 @@ const isPng = (url: string) => {
   try { return /\.png$/i.test(decodeURIComponent(new URL(url, 'https://x').pathname)); } catch { return false; }
 };
 const cdnPngUrl = (url: string, { w, h }: Px) =>
-  `/.netlify/images?url=${encodeURIComponent(url)}&w=${w}&h=${h}&fit=contain&fm=png`;
+  `${IMAGE_CDN}?url=${encodeURIComponent(url)}&w=${w}&h=${h}&fit=contain&fm=png`;
 
 /** Resize in the browser. Used in dev, where the CDN endpoint does not exist, and if the CDN fails. */
 async function resizeLocally(blob: Blob, { w, h, q }: Px): Promise<Blob> {
@@ -93,6 +93,8 @@ async function resizeLocally(blob: Blob, { w, h, q }: Px): Promise<Blob> {
 async function fetchBlob(url: string): Promise<Blob> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Photo fetch failed (${res.status})`);
+  // a host without the image service answers with a web page: that is a failure, so the original is used
+  if ((res.headers.get('content-type') || '').startsWith('text/html')) throw new Error('Not a photo');
   return res.blob();
 }
 
