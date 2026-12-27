@@ -1,3 +1,4 @@
+import { asset } from './asset';
 import pptxgen from 'pptxgenjs';
 import { photoSlotsFor, fitContain, type Box } from './deckSlots';
 import { orderedImages } from './img';
@@ -32,7 +33,7 @@ const ICON_AR = 800 / 300;    // em-logo-icon.png, cut down from 6300px: it sits
 // PPT Assets base. Same-origin in the browser; the server-side generator
 // points this at a local directory, because pptxgenjs under Node reads image
 // paths off the filesystem rather than fetching them.
-let ASSETS_BASE = '/ppt-assets';
+let ASSETS_BASE = asset('/ppt-assets');
 
 /** Used by the Netlify function that builds decks outside the browser. */
 export function setAssetsBase(base: string) {

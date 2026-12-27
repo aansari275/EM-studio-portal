@@ -1,9 +1,9 @@
-import { auth } from './auth';
+import { currentUser } from './auth';
 import { normaliseImage } from './imageIntake';
 import { fitSize } from './canvasImage';
 import { sameId, steady, studioUrl, type RecapDoc, type RecapRow, type RugChange, type StudioDesign, type StudioShot } from './recap';
 
-/** The ERP's function for this page. Its address is public; the studio user's Google sign in is what opens it. */
+/** The ERP's function for this page. Its address is public; the studio user's sign in (Google on the studio's site, the ERP's own inside the ERP) is what opens it. */
 const ENDPOINT = import.meta.env.VITE_RECAP_ENDPOINT || 'https://usljdfswxnovlhzmwbvx.supabase.co/functions/v1/recap-studio';
 
 export class RecapError extends Error {
@@ -12,7 +12,7 @@ export class RecapError extends Error {
 }
 
 async function call<T>(body: FormData | Record<string, unknown>, ms = 30_000): Promise<T> {
-  const u = auth.currentUser;
+  const u = currentUser();
   if (!u) throw new RecapError(401, 'Sign in again.');
   const form = body instanceof FormData;
   for (let again = false; ; again = true) {

@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { User } from 'firebase/auth';
-import { checkAccess, signInWithGoogle, signOutUser, watchAuth, ALLOWED_DOMAIN } from '../lib/auth';
+import { checkAccess, setErpUser, signInWithGoogle, signOutUser, watchAuth, ALLOWED_DOMAIN } from '../lib/auth';
+import { IN_ERP } from '../lib/erp';
 
 type State =
   | { phase: 'loading' }
   | { phase: 'signedOut'; error?: string }
   | { phase: 'denied'; email: string; reason: 'domain' | 'allowlist' | 'error' }
-  | { phase: 'ready'; user: User };
+  | { phase: 'ready' };
 
 const DENIED_COPY: Record<'domain' | 'allowlist' | 'error', string> = {
   domain: `Only @${ALLOWED_DOMAIN} accounts can use this portal.`,
@@ -15,6 +15,10 @@ const DENIED_COPY: Record<'domain' | 'allowlist' | 'error', string> = {
 };
 
 export function AuthGate({ children }: { children: ReactNode }) {
+  return IN_ERP ? <ErpAuthGate>{children}</ErpAuthGate> : <GoogleAuthGate>{children}</GoogleAuthGate>;
+}
+
+function GoogleAuthGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ phase: 'loading' });
 
   useEffect(
@@ -22,7 +26,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       watchAuth(async (user) => {
         if (!user) return setState({ phase: 'signedOut' });
         const result = await checkAccess(user);
-        if (result.ok) return setState({ phase: 'ready', user });
+        if (result.ok) return setState({ phase: 'ready' });
         // Do not leave a rejected account holding a session.
         await signOutUser().catch(() => {});
         setState({ phase: 'denied', email: user.email || '', reason: result.reason });
@@ -77,5 +81,39 @@ function Shell({ children }: { children: ReactNode }) {
         {children}
       </div>
     </div>
+  );
+}
+
+/** Inside the ERP: the ERP's own sign-in, and the ERP's word on whether this login works in the studio. */
+function ErpAuthGate({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<'loading' | 'ready' | 'signedOut' | 'closed' | 'error'>('loading');
+  const [turn, setTurn] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void import('../lib/erpSession').then(async ({ erpGate, onErpSignOut }) => {
+      const g = await erpGate();
+      if (!live) return;
+      setErpUser(g.ok ? g.user : null);
+      setState(g.ok ? 'ready' : g.reason);
+      if (g.ok) void onErpSignOut(() => window.location.assign('/'));
+    }).catch(() => { if (live) setState('error'); });
+    return () => { live = false; };
+  }, [turn]);
+
+  if (state === 'ready') return <>{children}</>;
+  if (state === 'loading') return <Shell><p className="text-sm text-neutral-500">Checking access…</p></Shell>;
+  const words = { signedOut: 'Sign in to the ERP first, then open the product library again.', closed: 'The photo studio is not on your login. Ask the owner or Azad for it.',
+    error: 'Could not reach the ERP. Check the connection and try again.' }[state];
+  const cls = 'block w-full rounded-md px-4 py-3 text-sm font-medium ';
+  return (
+    <Shell>
+      <p className="mb-6 text-sm text-neutral-700" role="alert">{words}</p>
+      {state === 'error' && (
+        <button type="button" onClick={() => { setState('loading'); setTurn((n) => n + 1); }} className={cls + 'mb-3 bg-neutral-900 text-white hover:bg-neutral-800'}>Try again</button>
+      )}
+      <a href="/" className={cls + (state === 'error' ? 'border border-neutral-300 hover:bg-neutral-50' : 'bg-neutral-900 text-white hover:bg-neutral-800')}>
+        {state === 'signedOut' ? 'Sign in to the ERP' : 'Back to the ERP'}
+      </a>
+    </Shell>
   );
 }

@@ -1,17 +1,37 @@
 import { getApp } from 'firebase/app';
+import { IN_ERP } from './erp';
+import type { StudioUser } from './studioUser';
 import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
   signOut,
   onAuthStateChanged,
+  onIdTokenChanged,
   type User,
 } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from './firebase';
 
 // Reuse the already-initialised Eastern Mills app rather than making a second one.
-export const auth = getAuth(getApp());
+const auth = getAuth(getApp());
+
+// Inside the ERP the person is the ERP login (erpSession.ts), put here by AuthGate once the ERP has let it in.
+let erpUser: StudioUser | null = null;
+export const setErpUser = (u: StudioUser | null) => { erpUser = u; };
+/** The signed-in studio user, or null. */
+export const currentUser = (): StudioUser | null => (IN_ERP ? erpUser : auth.currentUser);
+
+/**
+ * The Google token of this session, kept current for writes sent while the page is closing, when there is no time to fetch
+ * one. Always empty inside the ERP: Firebase does not know the ERP's sign-in, and those writes go through without a token.
+ */
+let idToken = '';
+if (!IN_ERP) onIdTokenChanged(auth, (u) => {
+  if (!u) { idToken = ''; return; }
+  u.getIdToken().then((t) => { idToken = t; }).catch(() => {});
+});
+export const heldIdToken = () => idToken;
 
 const provider = new GoogleAuthProvider();
 // Only offer Eastern Mills accounts in the Google account chooser.
@@ -60,18 +80,18 @@ export function watchAuth(cb: (user: User | null) => void) {
 
 /** Email of the signed-in studio user, or null. Used to stamp who made a catalog. */
 export function currentUserEmail(): string | null {
-  return auth.currentUser?.email ?? null;
+  return currentUser()?.email ?? null;
 }
 
 /** Firebase uid of the signed-in studio user, or null. Keys per-person settings. */
 export function currentUserUid(): string | null {
-  return auth.currentUser?.uid ?? null;
+  return currentUser()?.uid ?? null;
 }
 
 /** Who is making a change: the signed-in user. Drafts are keyed by uid. */
 export type Actor = { uid: string; email: string };
 
 export function currentActor(): Actor | null {
-  const u = auth.currentUser;
+  const u = currentUser();
   return u ? { uid: u.uid, email: u.email || '' } : null;
 }

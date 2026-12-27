@@ -13,6 +13,7 @@
  *
  * No price, costing or profit field is read here.
  */
+import { asset } from './asset';
 import type { jsPDF as JsPdf } from 'jspdf';
 import type { ShowroomProduct } from './firebase';
 import { orderedImages } from './img';
@@ -44,7 +45,7 @@ type Product = ShowroomProduct & { roomImages?: RoomImage[] | null };
  */
 async function loadLogo(): Promise<string | null> {
   try {
-    const res = await fetch('/ppt-assets/em-logo-new.png');
+    const res = await fetch(asset('/ppt-assets/em-logo-new.png'));
     if (!res.ok) return null;
     const bmp = await createImageBitmap(await res.blob());
     const w = 1200;

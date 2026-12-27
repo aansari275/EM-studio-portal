@@ -24,6 +24,7 @@ import { ProfilePicker } from '../components/ProfilePicker';
 import { useCompanyProfiles } from '../lib/useCompanyProfiles';
 import { forLink, type ProfileKey } from '../lib/companyProfiles';
 import { currentUserEmail } from '../lib/auth';
+import { API } from '../lib/erp';
 import { thumb, heroImage, orderedImages } from '../lib/img';
 import { NewProduct, type NewProductInitial } from '../components/NewProduct';
 import { PhotoDrop } from '../components/PhotoDrop';
@@ -328,7 +329,7 @@ export function Library() {
   }, [location.search, location.pathname, tabActive]);
 
   // ------------------------------------------------------------- the older path
-  useEffect(() => { if (legacy) fetch('/api/search?warm=1').catch(() => {}); }, [legacy]);
+  useEffect(() => { if (legacy) fetch(`${API}/api/search?warm=1`).catch(() => {}); }, [legacy]);
   const { data: statsTotal } = useQuery({ queryKey: ['library-count'], queryFn: getLibraryCount, enabled: legacy });
   const old = useInfiniteQuery({
     queryKey: ['library', 'legacy', debounced],

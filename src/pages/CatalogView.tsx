@@ -1,3 +1,4 @@
+import { asset } from '../lib/asset';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Download, FileText, Maximize2, Play, X } from 'lucide-react';
@@ -11,7 +12,7 @@ import { pageHeading } from '../lib/catalogHeading';
 // The PDF renderer is only fetched for a profile that has no page pictures.
 const PdfPages = lazy(() => import('../components/PdfPages'));
 
-const WORDMARK = '/brand/em-wordmark.png';
+const WORDMARK = asset('/brand/em-wordmark.png');
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F4C69]';
 
 /**

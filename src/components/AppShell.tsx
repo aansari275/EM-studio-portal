@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Ellipsis, Eraser, Handshake, LayoutGrid, Link2, LogOut, Menu, Ruler, Send, X } from 'lucide-react';
+import { ArrowLeft, Camera, Ellipsis, Eraser, Handshake, LayoutGrid, Link2, LogOut, Menu, Ruler, Send, X } from 'lucide-react';
 import { signOutUser, currentUserEmail } from '../lib/auth';
+import { IN_ERP } from '../lib/erp';
 import { TabContext, tabForPath, type TabContextValue, type TabKey } from '../lib/tabContext';
 import { useRecapAccess } from '../lib/useRecapAccess';
 import { Library } from '../pages/Library';
@@ -263,6 +264,14 @@ function SideNav({ onPick, firstRef }: { onPick: () => void; firstRef?: React.Re
       <div className="px-5 pb-6 pt-6"><Brand /></div>
       <nav aria-label="Main" className="flex-1 overflow-y-auto px-3">
         <ul className="space-y-0.5">
+          {IN_ERP && (
+            <li>
+              <a href="/showroom" className={itemCls({ isActive: false })}>
+                <Camera className="h-4 w-4 shrink-0 opacity-70" strokeWidth={1.7} aria-hidden="true" />
+                Showroom photos
+              </a>
+            </li>
+          )}
           {TABS.filter((t) => !t.hidden && (!t.needsRecap || recaps)).map((t, i) => (
             <li key={t.key}>
               <NavLink to={t.path} end={t.path === '/'} onClick={onPick} className={itemCls}
@@ -275,14 +284,24 @@ function SideNav({ onPick, firstRef }: { onPick: () => void; firstRef?: React.Re
         </ul>
       </nav>
       <div className="border-t border-neutral-200 px-3 py-3">
-        <button onClick={() => signOutUser()} title={email || undefined}
-          className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-[13px] text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F4C69]">
-          <LogOut className="h-4 w-4 shrink-0 opacity-70" strokeWidth={1.7} aria-hidden="true" />
-          <span className="min-w-0">
-            Sign out
-            {email && <span className="block truncate text-[11.5px] text-neutral-400">{email}</span>}
-          </span>
-        </button>
+        {IN_ERP ? (
+          <a href="/" className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-[13px] text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F4C69]">
+            <ArrowLeft className="h-4 w-4 shrink-0 opacity-70" strokeWidth={1.7} aria-hidden="true" />
+            <span className="min-w-0">
+              All apps of the ERP
+              {email && <span className="block truncate text-[11.5px] text-neutral-400">{email}</span>}
+            </span>
+          </a>
+        ) : (
+          <button onClick={() => signOutUser()} title={email || undefined}
+            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-[13px] text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F4C69]">
+            <LogOut className="h-4 w-4 shrink-0 opacity-70" strokeWidth={1.7} aria-hidden="true" />
+            <span className="min-w-0">
+              Sign out
+              {email && <span className="block truncate text-[11.5px] text-neutral-400">{email}</span>}
+            </span>
+          </button>
+        )}
       </div>
     </>
   );

@@ -1,8 +1,7 @@
 import { doc, getDoc, updateDoc, serverTimestamp, deleteField } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage, invalidateShowroomCache, mapShowroomData, styleSlug, deriveBaseStyle, type ShowroomProduct } from './firebase';
-import { currentUserEmail, auth } from './auth';
-import { onIdTokenChanged } from 'firebase/auth';
+import { currentUserEmail, heldIdToken } from './auth';
 import { orderedImages } from './img';
 import { prepareUpload, uploadWithProgress, type UploadStatus } from './uploadPrep';
 import { parseSlideLayout, toFrac, isDefaultSlots, type Box, type SlideLayout } from './deckSlots';
@@ -280,14 +279,6 @@ export async function saveSlideLayout(p: ShowroomProduct, boxes: Box[] | null): 
   return { ...p, slideLayout: layout };
 }
 
-// The signed-in user's ID token, kept current so a write can be sent while
-// the page is closing, when there is no time to fetch one.
-let idToken = '';
-onIdTokenChanged(auth, (u) => {
-  if (!u) { idToken = ''; return; }
-  u.getIdToken().then((t) => { idToken = t; }).catch(() => {});
-});
-
 /**
  * saveSlideLayout for a page that is closing. The Firestore SDK's write is
  * dropped when the page unloads mid-send, so this goes straight to the
@@ -324,7 +315,7 @@ export function saveSlideLayoutOnExit(p: ShowroomProduct, boxes: Box[] | null): 
     void fetch(url, {
       method: 'PATCH',
       keepalive: true,
-      headers: { 'Content-Type': 'application/json', ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) },
+      headers: { 'Content-Type': 'application/json', ...(heldIdToken() ? { Authorization: `Bearer ${heldIdToken()}` } : {}) },
       body: JSON.stringify(body),
     }).catch(() => {});
   } catch {

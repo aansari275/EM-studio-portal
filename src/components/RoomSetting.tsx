@@ -1,3 +1,4 @@
+import { asset } from '../lib/asset';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sofa, X, Check, Columns2, Eye, Trash2, Star } from 'lucide-react';
 import type { ShowroomProduct } from '../lib/firebase';
@@ -233,7 +234,7 @@ export function RoomSettingDialog({ product, startPhoto, onClose, onKept }: {
                       className={'group overflow-hidden rounded-sm text-left transition-shadow ' +
                         (on ? 'shadow-[0_0_0_3px_#2F4C69]' : 'shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] hover:shadow-[0_0_0_1px_#737373]')}>
                       <span className="relative block aspect-[4/3] bg-neutral-100">
-                        <img src={`/room-types/${s.id}.jpg`} alt="" loading="lazy" className="h-full w-full object-cover" />
+                        <img src={asset(`/room-types/${s.id}.jpg`)} alt="" loading="lazy" className="h-full w-full object-cover" />
                         {on && <span className="absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-full bg-[#2F4C69] text-white"><Check className="h-4 w-4" strokeWidth={3} /></span>}
                       </span>
                       <span className={'block px-2.5 py-2 ' + (on ? 'bg-[#2F4C69]/[0.06]' : '')}>

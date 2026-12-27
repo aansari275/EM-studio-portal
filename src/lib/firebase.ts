@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { API } from './erp';
 import { fixStorageUrl } from './img';
 import { parseSlideLayout, type SlideLayout } from './deckSlots';
 import { parsePhotoOriginals, type PhotoOriginal } from './photoOriginals';
@@ -7,6 +8,7 @@ import { parseRoomImages } from './roomSetting';
 import { prepareUpload, uploadWithProgress, type UploadStatus } from './uploadPrep';
 import {
   getFirestore,
+  connectFirestoreEmulator,
   collection,
   doc,
   getDoc,
@@ -26,6 +28,7 @@ import {
 } from 'firebase/firestore';
 import {
   getStorage,
+  connectStorageEmulator,
   ref,
   uploadBytes,
   getDownloadURL,
@@ -46,6 +49,11 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
 export const storage = getStorage(app);
+// A private copy to test on (Firebase emulators on this computer). Never in a build.
+if (import.meta.env.DEV && import.meta.env.VITE_PRIVATE_COPY) {
+  connectFirestoreEmulator(db, '127.0.0.1', 8085);
+  connectStorageEmulator(storage, '127.0.0.1', 9199);
+}
 
 // ─── Kapetto (kapetto-daa5e) — separate Firebase project for kapetto_* data ───
 const kapettoConfig = {
@@ -776,7 +784,7 @@ export async function searchShowroomPage(
 ): Promise<ShowroomPage> {
   try {
     const res = await fetch(
-      `/api/search?q=${encodeURIComponent(searchTerm)}&n=${pageSize}&offset=${offset}`
+      `${API}/api/search?q=${encodeURIComponent(searchTerm)}&n=${pageSize}&offset=${offset}`
     );
     if (res.ok) {
       const body = await res.json();
@@ -1617,7 +1625,7 @@ export async function findDuplicateStyle(styleNumber: string): Promise<ShowroomP
     const digits = longest(/\d+/g);
     const token = digits.length >= 3 ? digits : longest(/[A-Za-z0-9]+/g);
     if (token.length < 3) return null;
-    const res = await fetch(`/api/search?q=${encodeURIComponent(token.toLowerCase())}&n=200`);
+    const res = await fetch(`${API}/api/search?q=${encodeURIComponent(token.toLowerCase())}&n=200`);
     if (!res.ok) return null;
     const { items } = await res.json();
     if (!Array.isArray(items)) return null;

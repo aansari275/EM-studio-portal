@@ -1,5 +1,4 @@
-import { onIdTokenChanged } from 'firebase/auth';
-import { auth } from './auth';
+import { heldIdToken } from './auth';
 import { db } from './firebase';
 
 /**
@@ -8,14 +7,6 @@ import { db } from './firebase';
  * with `keepalive`, which the browser finishes after the page is gone. Same
  * approach as `saveSlideLayoutOnExit` in productEdit.ts.
  */
-
-// The signed-in user's ID token, kept current so a write can be sent while
-// the page is closing, when there is no time to fetch one.
-let idToken = '';
-onIdTokenChanged(auth, (u) => {
-  if (!u) { idToken = ''; return; }
-  u.getIdToken().then((t) => { idToken = t; }).catch(() => {});
-});
 
 type RestValue =
   | { nullValue: null } | { booleanValue: boolean } | { integerValue: string } | { doubleValue: number }
@@ -55,7 +46,7 @@ export function patchOnExit(docPath: string, fields: Record<string, unknown>, mu
     void fetch(url, {
       method: 'PATCH',
       keepalive: true,
-      headers: { 'Content-Type': 'application/json', ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) },
+      headers: { 'Content-Type': 'application/json', ...(heldIdToken() ? { Authorization: `Bearer ${heldIdToken()}` } : {}) },
       body: JSON.stringify(body),
     }).catch(() => {});
   } catch {

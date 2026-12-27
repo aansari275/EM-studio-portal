@@ -1,3 +1,5 @@
+import { STUDIO_ORIGIN } from './asset';
+
 /**
  * Thumbnails.
  *
@@ -17,13 +19,11 @@ export function thumb(raw: string | undefined, width = 700): string {
 }
 
 /**
- * Where small copies are made. studio.easternmills.com is served by Firebase
- * Hosting since 21 Dec 2026, which has no `/.netlify/images`: the address
- * answered with the page itself, so every photo on it (buyer links too) was
- * blank. Off the Netlify site the full address is used, as the ERP does.
+ * Where small copies are made: the studio's own function (firebase-functions/src/images.mts), at the address Netlify used,
+ * so links made before keep working. On the studio's own sites it is the same address; from the ERP and in tests the full one.
  */
-const onNetlify = typeof window !== 'undefined' && /\.netlify\.app$/.test(window.location.hostname);
-export const IMAGE_CDN = `${onNetlify ? '' : 'https://em-studio-portal.netlify.app'}/.netlify/images`;
+const onStudio = typeof window !== 'undefined' && /(\.netlify\.app|^studio\.easternmills\.com|^easternmills-studio\.(web|firebaseapp)\.(app|com))$/.test(window.location.hostname);
+export const IMAGE_CDN = `${onStudio ? '' : STUDIO_ORIGIN}/.netlify/images`;
 
 const BUCKET = 'easternmillscom.firebasestorage.app';
 const PUBLIC_HOST = `https://storage.googleapis.com/${BUCKET}/`;

@@ -1,6 +1,7 @@
 import { doc, getDoc, updateDoc, deleteField, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db, invalidateShowroomCache, type ShowroomProduct } from './firebase';
-import { auth, currentUserEmail } from './auth';
+import { currentUser, currentUserEmail } from './auth';
+import { API, IN_ERP } from './erp';
 import type { RoomImage } from './roomImages';
 import { addRoomImage, makeFirstRoomImage, parseRoomImages, removeRoomImage } from './roomSetting';
 import type { RugFt } from './roomStyles';
@@ -15,19 +16,19 @@ const isArchive = (p: ShowroomProduct) => p.id.startsWith('em:');
 export const docPathOf = (p: ShowroomProduct) => (isArchive(p) ? `em_products/${p.id.slice(3)}` : `showroom_products/${p.id}`);
 const refOf = (p: ShowroomProduct) => (isArchive(p) ? doc(db, 'em_products', p.id.slice(3)) : doc(db, 'showroom_products', p.id));
 
-const ENDPOINT = '/api/room-setting';
+const ENDPOINT = `${API}/api/room-setting`;
 
-async function token(): Promise<string> {
-  const u = auth.currentUser;
+async function signed(): Promise<Record<string, string>> {
+  const u = currentUser();
   if (!u) throw new Error('Sign in again.');
-  return u.getIdToken();
+  return { Authorization: `Bearer ${await u.getIdToken()}`, ...(IN_ERP ? (await import('./erpSession')).erpHeaders() : {}) };
 }
 
 export type Usage = { used: number; limit: number; remaining: number };
 
 export async function roomUsage(): Promise<Usage | null> {
   try {
-    const res = await fetch(ENDPOINT, { headers: { Authorization: `Bearer ${await token()}` } });
+    const res = await fetch(ENDPOINT, { headers: await signed() });
     if (!res.ok) return null;
     const d = await res.json();
     return d?.ok ? { used: d.used, limit: d.limit, remaining: d.remaining } : null;
@@ -48,7 +49,7 @@ export async function createRoomSetting(p: ShowroomProduct, photoUrl: string, ro
   try {
     res = await fetch(ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await token()}` },
+      headers: { 'Content-Type': 'application/json', ...(await signed()) },
       body: JSON.stringify({ doc: docPathOf(p), photoUrl, roomType, size, fullRug: true }),
       signal,
     });
@@ -103,7 +104,7 @@ export async function makeFirstRoom(p: ShowroomProduct, url: string): Promise<Sh
 
 /** The room type she used last, per person, in config/room_prefs_<uid>. Both fail silently. */
 export async function lastRoomType(): Promise<string | null> {
-  const uid = auth.currentUser?.uid;
+  const uid = currentUser()?.uid;
   if (!uid) return null;
   try {
     const d = (await getDoc(doc(db, 'config', `room_prefs_${uid}`))).data();
@@ -114,7 +115,7 @@ export async function lastRoomType(): Promise<string | null> {
 }
 
 export function rememberRoomType(roomType: string): void {
-  const uid = auth.currentUser?.uid;
+  const uid = currentUser()?.uid;
   if (!uid) return;
   setDoc(doc(db, 'config', `room_prefs_${uid}`), { roomType, updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
 }
